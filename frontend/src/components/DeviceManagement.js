@@ -249,12 +249,30 @@ function DeviceManagement() {
                   <div className="grid grid-cols-2 gap-2 text-xs">
                     <div className="bg-gray-50 p-2 rounded">
                       <span className="text-gray-500">Uptime</span>
-                      <p className="font-medium">{formatUptime(status.uptime)}</p>
+                      <p className="font-medium">{formatUptime(status.uptime, status.uptime_raw)}</p>
                     </div>
                     <div className="bg-gray-50 p-2 rounded">
                       <span className="text-gray-500">CPU</span>
-                      <p className="font-medium">{status.cpu_usage ? `${status.cpu_usage}%` : 'N/A'}</p>
+                      <p className="font-medium">{status.cpu_usage ? `${Math.round(status.cpu_usage)}%` : 'N/A'}</p>
                     </div>
+                    {status.memory_usage && (
+                      <div className="bg-gray-50 p-2 rounded col-span-2">
+                        <span className="text-gray-500">Memory</span>
+                        <p className="font-medium">{Math.round(status.memory_usage)}%</p>
+                      </div>
+                    )}
+                    {device.device_type === 'mikrotik' && (
+                      <div className="bg-blue-50 p-2 rounded col-span-2 border border-blue-200">
+                        <span className="text-blue-600 text-xs">RouterOS API</span>
+                        <p className="font-medium text-blue-800">Port {device.api_port || 8728}</p>
+                      </div>
+                    )}
+                    {device.device_type === 'olt' && (
+                      <div className="bg-green-50 p-2 rounded col-span-2 border border-green-200">
+                        <span className="text-green-600 text-xs">SNMP</span>
+                        <p className="font-medium text-green-800">{device.snmp_community || 'public'}</p>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
