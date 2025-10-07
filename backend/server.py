@@ -113,6 +113,32 @@ class User(BaseModel):
     is_active: bool = True
     created_at: Optional[datetime] = None
 
+class Settings(BaseModel):
+    id: Optional[str] = None
+    telegram_bot_token: Optional[str] = None
+    telegram_chat_id: Optional[str] = None
+    system_name: str = "Network Monitoring System"
+    company_name: Optional[str] = None
+    updated_at: Optional[datetime] = None
+    updated_by: Optional[str] = None
+
+class Voucher(BaseModel):
+    id: Optional[str] = None
+    code: str
+    username: str
+    password: str
+    profile: str  # Package profile
+    time_limit: Optional[int] = None  # in hours, 0 = unlimited
+    data_limit: Optional[int] = None  # in MB, 0 = unlimited
+    validity_period: int = 30  # days
+    price: float = 0
+    status: str = "active"  # active, used, expired, disabled
+    created_at: Optional[datetime] = None
+    used_at: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
+    client_mac: Optional[str] = None
+    client_ip: Optional[str] = None
+
 class DeviceStatus(BaseModel):
     device_id: str
     timestamp: datetime
