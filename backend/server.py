@@ -1,0 +1,468 @@
+from fastapi import FastAPI, HTTPException, Depends, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from pydantic import BaseModel, Field
+from typing import List, Optional, Dict, Any
+from datetime import datetime, timedelta
+import os
+import motor.motor_asyncio
+from bson import ObjectId
+import jwt
+import bcrypt
+import asyncio
+from pysnmp.hlapi import *
+import logging
+import requests
+import json
+import uuid
+
+# Configure logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+# Initialize FastAPI app
+app = FastAPI(
+    title="Network Monitoring & Billing System",
+    description="Professional monitoring system for Mikrotik and OLT devices with billing capabilities",
+    version="1.0.0"
+)
+
+# CORS middleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# MongoDB connection
+MONGO_URL = os.environ.get('MONGO_URL', 'mongodb://localhost:27017')
+client = motor.motor_asyncio.AsyncIOMotorClient(MONGO_URL)
+db = client.network_monitoring
+
+# JWT Configuration
+SECRET_KEY = os.environ.get('JWT_SECRET_KEY', 'your-secret-key-change-in-production')
+ALGORITHM = "HS256"
+ACCESS_TOKEN_EXPIRE_MINUTES = 30
+
+# Telegram Bot Configuration
+TELEGRAM_BOT_TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '')
+TELEGRAM_CHAT_ID = os.environ.get('TELEGRAM_CHAT_ID', '')
+
+# Security
+security = HTTPBearer()
+
+# Pydantic Models
+class Device(BaseModel):
+    id: Optional[str] = None
+    name: str
+    device_type: str  # 'mikrotik' or 'olt'
+    ip_address: str
+    snmp_community: str = "public"
+    snmp_port: int = 161
+    location: Optional[str] = None
+    description: Optional[str] = None
+    status: str = "active"
+    created_at: Optional[datetime] = None
+    last_seen: Optional[datetime] = None
+    coordinates: Optional[Dict[str, float]] = None  # {lat, lng} for topology
+
+class Client(BaseModel):
+    id: Optional[str] = None
+    name: str
+    username: str
+    service_type: str  # 'hotspot' or 'pppoe'
+    package_name: str
+    monthly_fee: float
+    status: str = "active"  # active, suspended, disabled
+    ip_address: Optional[str] = None
+    mac_address: Optional[str] = None
+    created_at: Optional[datetime] = None
+    last_payment: Optional[datetime] = None
+    next_due: Optional[datetime] = None
+
+class BillingPackage(BaseModel):
+    id: Optional[str] = None
+    name: str
+    service_type: str  # 'hotspot' or 'pppoe'
+    bandwidth_up: int  # in Mbps
+    bandwidth_down: int  # in Mbps
+    monthly_fee: float
+    description: Optional[str] = None
+    status: str = "active"
+
+class MaintenanceLog(BaseModel):
+    id: Optional[str] = None
+    device_id: str
+    title: str
+    description: str
+    maintenance_type: str  # 'scheduled', 'emergency', 'preventive'
+    status: str = "planned"  # planned, in_progress, completed
+    scheduled_date: datetime
+    completed_date: Optional[datetime] = None
+    technician: str
+    notes: Optional[str] = None
+
+class User(BaseModel):
+    id: Optional[str] = None
+    username: str
+    email: str
+    password_hash: str
+    role: str = "operator"  # admin, operator, viewer
+    is_active: bool = True
+    created_at: Optional[datetime] = None
+
+class DeviceStatus(BaseModel):
+    device_id: str
+    timestamp: datetime
+    cpu_usage: Optional[float] = None
+    memory_usage: Optional[float] = None
+    uptime: Optional[int] = None
+    interfaces: List[Dict[str, Any]] = []
+    temperature: Optional[float] = None
+    is_online: bool = True
+
+# Utility Functions
+async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
+    try:
+        payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=[ALGORITHM])
+        username: str = payload.get("sub")
+        if username is None:
+            raise HTTPException(status_code=401, detail="Invalid authentication credentials")
+        return username
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail="Invalid authentication credentials")
+
+async def send_telegram_notification(message: str):
+    """Send notification via Telegram bot"""
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        logger.warning("Telegram configuration not set")
+        return False
+    
+    try:
+        url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+        data = {
+            "chat_id": TELEGRAM_CHAT_ID,
+            "text": message,
+            "parse_mode": "HTML"
+        }
+        response = requests.post(url, json=data)
+        return response.status_code == 200
+    except Exception as e:
+        logger.error(f"Failed to send Telegram notification: {e}")
+        return False
+
+async def snmp_get(ip_address: str, oid: str, community: str = "public", port: int = 161):
+    """Perform SNMP GET operation"""
+    try:
+        iterator = getCmd(
+            SnmpEngine(),
+            CommunityData(community),
+            UdpTransportTarget((ip_address, port)),
+            ContextData(),
+            ObjectType(ObjectIdentity(oid)),
+        )
+        
+        errorIndication, errorStatus, errorIndex, varBinds = next(iterator)
+        
+        if errorIndication:
+            logger.error(f"SNMP Error: {errorIndication}")
+            return None
+        elif errorStatus:
+            logger.error(f"SNMP Error: {errorStatus.prettyPrint()} at {errorIndex and varBinds[int(errorIndex) - 1][0] or '?'}")
+            return None
+        else:
+            for varBind in varBinds:
+                return str(varBind[1])
+    except Exception as e:
+        logger.error(f"SNMP GET error for {ip_address}: {e}")
+        return None
+
+async def check_device_status(device: Dict):
+    """Check device status via SNMP"""
+    status_data = {
+        "device_id": str(device["_id"]),
+        "timestamp": datetime.utcnow(),
+        "is_online": False
+    }
+    
+    # Check if device is reachable
+    system_uptime = await snmp_get(device["ip_address"], "1.3.6.1.2.1.1.3.0", device["snmp_community"])
+    
+    if system_uptime:
+        status_data["is_online"] = True
+        status_data["uptime"] = int(system_uptime) // 100  # Convert to seconds
+        
+        # Get CPU usage (Mikrotik specific)
+        if device["device_type"] == "mikrotik":
+            cpu_usage = await snmp_get(device["ip_address"], "1.3.6.1.4.1.14988.1.1.3.14.0", device["snmp_community"])
+            if cpu_usage:
+                status_data["cpu_usage"] = float(cpu_usage)
+        
+        # Get memory info
+        memory_total = await snmp_get(device["ip_address"], "1.3.6.1.2.1.25.2.2.0", device["snmp_community"])
+        memory_used = await snmp_get(device["ip_address"], "1.3.6.1.2.1.25.2.3.1.6.1", device["snmp_community"])
+        
+        if memory_total and memory_used:
+            status_data["memory_usage"] = (float(memory_used) / float(memory_total)) * 100
+    
+    return status_data
+
+# API Routes
+
+# Authentication
+@app.post("/api/auth/login")
+async def login(username: str, password: str):
+    user = await db.users.find_one({"username": username})
+    if not user or not bcrypt.checkpw(password.encode('utf-8'), user["password_hash"].encode('utf-8')):
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    
+    access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    access_token = jwt.encode(
+        {"sub": user["username"], "exp": datetime.utcnow() + access_token_expires},
+        SECRET_KEY,
+        algorithm=ALGORITHM
+    )
+    
+    return {"access_token": access_token, "token_type": "bearer", "user": {
+        "username": user["username"],
+        "email": user["email"],
+        "role": user["role"]
+    }}
+
+# Device Management
+@app.get("/api/devices")
+async def get_devices(current_user: str = Depends(get_current_user)):
+    devices = []
+    async for device in db.devices.find():
+        device["id"] = str(device["_id"])
+        del device["_id"]
+        devices.append(device)
+    return devices
+
+@app.post("/api/devices")
+async def create_device(device: Device, current_user: str = Depends(get_current_user)):
+    device_dict = device.dict(exclude={"id"})
+    device_dict["created_at"] = datetime.utcnow()
+    device_dict["id"] = str(uuid.uuid4())
+    
+    result = await db.devices.insert_one(device_dict)
+    device_dict["id"] = str(result.inserted_id)
+    
+    # Send Telegram notification
+    await send_telegram_notification(f"🆕 New device added: {device.name} ({device.ip_address})")
+    
+    return device_dict
+
+@app.put("/api/devices/{device_id}")
+async def update_device(device_id: str, device: Device, current_user: str = Depends(get_current_user)):
+    device_dict = device.dict(exclude={"id"})
+    await db.devices.update_one({"_id": ObjectId(device_id)}, {"$set": device_dict})
+    return {"message": "Device updated successfully"}
+
+@app.delete("/api/devices/{device_id}")
+async def delete_device(device_id: str, current_user: str = Depends(get_current_user)):
+    await db.devices.delete_one({"_id": ObjectId(device_id)})
+    return {"message": "Device deleted successfully"}
+
+# Device Status and Monitoring
+@app.get("/api/devices/{device_id}/status")
+async def get_device_status(device_id: str, current_user: str = Depends(get_current_user)):
+    device = await db.devices.find_one({"_id": ObjectId(device_id)})
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+    
+    status = await check_device_status(device)
+    
+    # Store status in database
+    await db.device_status.insert_one(status)
+    
+    return status
+
+@app.get("/api/monitoring/overview")
+async def get_monitoring_overview(current_user: str = Depends(get_current_user)):
+    total_devices = await db.devices.count_documents({})
+    online_devices = 0
+    
+    # Get latest status for each device
+    async for device in db.devices.find():
+        latest_status = await db.device_status.find_one(
+            {"device_id": str(device["_id"])}, 
+            sort=[("timestamp", -1)]
+        )
+        if latest_status and latest_status.get("is_online"):
+            online_devices += 1
+    
+    total_clients = await db.clients.count_documents({})
+    active_clients = await db.clients.count_documents({"status": "active"})
+    
+    return {
+        "total_devices": total_devices,
+        "online_devices": online_devices,
+        "offline_devices": total_devices - online_devices,
+        "total_clients": total_clients,
+        "active_clients": active_clients
+    }
+
+# Network Topology
+@app.get("/api/topology")
+async def get_network_topology(current_user: str = Depends(get_current_user)):
+    devices = []
+    async for device in db.devices.find():
+        device_data = {
+            "id": str(device["_id"]),
+            "name": device["name"],
+            "device_type": device["device_type"],
+            "ip_address": device["ip_address"],
+            "location": device.get("location", "Unknown"),
+            "coordinates": device.get("coordinates", {"lat": 0, "lng": 0}),
+            "status": "online"  # Will be updated with real status
+        }
+        
+        # Get latest status
+        latest_status = await db.device_status.find_one(
+            {"device_id": str(device["_id"])}, 
+            sort=[("timestamp", -1)]
+        )
+        if latest_status:
+            device_data["status"] = "online" if latest_status.get("is_online") else "offline"
+        
+        devices.append(device_data)
+    
+    return {"devices": devices, "connections": []}  # Connections can be auto-discovered later
+
+# Client Management and Billing
+@app.get("/api/clients")
+async def get_clients(current_user: str = Depends(get_current_user)):
+    clients = []
+    async for client in db.clients.find():
+        client["id"] = str(client["_id"])
+        del client["_id"]
+        clients.append(client)
+    return clients
+
+@app.post("/api/clients")
+async def create_client(client: Client, current_user: str = Depends(get_current_user)):
+    client_dict = client.dict(exclude={"id"})
+    client_dict["created_at"] = datetime.utcnow()
+    client_dict["id"] = str(uuid.uuid4())
+    
+    # Calculate next due date
+    if not client_dict.get("next_due"):
+        client_dict["next_due"] = datetime.utcnow() + timedelta(days=30)
+    
+    result = await db.clients.insert_one(client_dict)
+    client_dict["id"] = str(result.inserted_id)
+    
+    return client_dict
+
+@app.get("/api/billing/packages")
+async def get_billing_packages(current_user: str = Depends(get_current_user)):
+    packages = []
+    async for package in db.billing_packages.find():
+        package["id"] = str(package["_id"])
+        del package["_id"]
+        packages.append(package)
+    return packages
+
+@app.post("/api/billing/packages")
+async def create_billing_package(package: BillingPackage, current_user: str = Depends(get_current_user)):
+    package_dict = package.dict(exclude={"id"})
+    package_dict["id"] = str(uuid.uuid4())
+    
+    result = await db.billing_packages.insert_one(package_dict)
+    package_dict["id"] = str(result.inserted_id)
+    
+    return package_dict
+
+# Maintenance Management
+@app.get("/api/maintenance")
+async def get_maintenance_logs(current_user: str = Depends(get_current_user)):
+    logs = []
+    async for log in db.maintenance_logs.find().sort("scheduled_date", -1):
+        log["id"] = str(log["_id"])
+        del log["_id"]
+        logs.append(log)
+    return logs
+
+@app.post("/api/maintenance")
+async def create_maintenance_log(maintenance: MaintenanceLog, current_user: str = Depends(get_current_user)):
+    maintenance_dict = maintenance.dict(exclude={"id"})
+    maintenance_dict["id"] = str(uuid.uuid4())
+    
+    result = await db.maintenance_logs.insert_one(maintenance_dict)
+    maintenance_dict["id"] = str(result.inserted_id)
+    
+    # Send Telegram notification
+    device = await db.devices.find_one({"_id": ObjectId(maintenance.device_id)})
+    device_name = device["name"] if device else "Unknown Device"
+    await send_telegram_notification(
+        f"🔧 Maintenance scheduled: {maintenance.title}\n"
+        f"Device: {device_name}\n"
+        f"Date: {maintenance.scheduled_date.strftime('%Y-%m-%d %H:%M')}\n"
+        f"Type: {maintenance.maintenance_type}"
+    )
+    
+    return maintenance_dict
+
+# Network Tools
+@app.post("/api/tools/ping")
+async def ping_host(host: str, current_user: str = Depends(get_current_user)):
+    import subprocess
+    try:
+        result = subprocess.run(['ping', '-c', '4', host], capture_output=True, text=True, timeout=10)
+        return {"success": result.returncode == 0, "output": result.stdout}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+@app.post("/api/tools/traceroute")
+async def traceroute_host(host: str, current_user: str = Depends(get_current_user)):
+    import subprocess
+    try:
+        result = subprocess.run(['traceroute', host], capture_output=True, text=True, timeout=30)
+        return {"success": result.returncode == 0, "output": result.stdout}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+# Background Tasks
+async def monitoring_task():
+    """Background task to monitor all devices"""
+    while True:
+        try:
+            async for device in db.devices.find({"status": "active"}):
+                status = await check_device_status(device)
+                await db.device_status.insert_one(status)
+                
+                # Send alert if device goes offline
+                if not status["is_online"]:
+                    await send_telegram_notification(f"🚨 Device OFFLINE: {device['name']} ({device['ip_address']})")
+                
+            await asyncio.sleep(60)  # Check every minute
+        except Exception as e:
+            logger.error(f"Monitoring task error: {e}")
+            await asyncio.sleep(60)
+
+@app.on_event("startup")
+async def startup_event():
+    # Create default admin user if not exists
+    admin_user = await db.users.find_one({"username": "admin"})
+    if not admin_user:
+        password_hash = bcrypt.hashpw("admin123".encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+        await db.users.insert_one({
+            "id": str(uuid.uuid4()),
+            "username": "admin",
+            "email": "admin@network-monitoring.com",
+            "password_hash": password_hash,
+            "role": "admin",
+            "is_active": True,
+            "created_at": datetime.utcnow()
+        })
+        logger.info("Default admin user created (username: admin, password: admin123)")
+    
+    # Start monitoring task
+    asyncio.create_task(monitoring_task())
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8001)
