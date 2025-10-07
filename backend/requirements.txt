@@ -6,8 +6,8 @@ pydantic==2.5.0
 python-jose[cryptography]==3.3.0
 passlib[bcrypt]==1.7.4
 python-multipart==0.0.6
-pysnmp-lextudio==4.2.2
-pyasn1==0.4.8
+pysnmp-lextudio==6.3.0
+pyasn1==0.6.1
 requests==2.31.0
 bcrypt==4.1.2
 PyJWT==2.8.0
