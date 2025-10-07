@@ -59,8 +59,11 @@ class Device(BaseModel):
     name: str
     device_type: str  # 'mikrotik' or 'olt'
     ip_address: str
-    snmp_community: str = "public"
-    snmp_port: int = 161
+    username: Optional[str] = None  # For Mikrotik RouterOS API
+    password: Optional[str] = None  # For Mikrotik RouterOS API
+    api_port: int = 8728  # RouterOS API port
+    snmp_community: Optional[str] = "public"  # Keep for OLT devices
+    snmp_port: int = 161  # Keep for OLT devices
     location: Optional[str] = None
     description: Optional[str] = None
     status: str = "active"
