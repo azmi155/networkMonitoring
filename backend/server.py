@@ -240,7 +240,6 @@ async def get_devices(current_user: str = Depends(get_current_user)):
 async def create_device(device: Device, current_user: str = Depends(get_current_user)):
     device_dict = device.dict(exclude={"id"})
     device_dict["created_at"] = datetime.utcnow()
-    device_dict["id"] = str(uuid.uuid4())
     
     result = await db.devices.insert_one(device_dict)
     device_dict["id"] = str(result.inserted_id)
