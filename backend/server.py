@@ -188,25 +188,79 @@ async def send_telegram_notification(message: str):
         logger.error(f"Failed to send Telegram notification: {e}")
         return False
 
-async def snmp_get(ip_address: str, oid: str, community: str = "public", port: int = 161):
-    """Simulate SNMP GET operation for demo purposes"""
+async def connect_mikrotik(ip_address: str, username: str, password: str, port: int = 8728):
+    """Connect to Mikrotik device using RouterOS API"""
     try:
-        # Simulate network delay
+        # Run in thread to avoid blocking
+        api = await asyncio.get_event_loop().run_in_executor(
+            None, 
+            lambda: connect(username=username, password=password, host=ip_address, port=port, timeout=10)
+        )
+        return api
+    except Exception as e:
+        logger.error(f"Failed to connect to Mikrotik {ip_address}: {e}")
+        return None
+
+async def get_mikrotik_system_info(api):
+    """Get system information from Mikrotik"""
+    try:
+        # Get system resource info
+        resource = await asyncio.get_event_loop().run_in_executor(
+            None,
+            lambda: list(api.path('system', 'resource').select('uptime', 'cpu-load', 'free-memory', 'total-memory'))
+        )
+        
+        if resource:
+            res = resource[0]
+            return {
+                'uptime': res.get('uptime', '0s'),
+                'cpu_load': float(res.get('cpu-load', 0)),
+                'free_memory': int(res.get('free-memory', 0)),
+                'total_memory': int(res.get('total-memory', 0))
+            }
+    except Exception as e:
+        logger.error(f"Error getting Mikrotik system info: {e}")
+        return None
+
+async def get_mikrotik_interfaces(api):
+    """Get interface information from Mikrotik"""
+    try:
+        interfaces = await asyncio.get_event_loop().run_in_executor(
+            None,
+            lambda: list(api.path('interface').select('name', 'running', 'rx-byte', 'tx-byte', 'type'))
+        )
+        
+        interface_list = []
+        for iface in interfaces:
+            interface_list.append({
+                'name': iface.get('name', ''),
+                'running': iface.get('running') == 'true',
+                'rx_bytes': int(iface.get('rx-byte', 0)),
+                'tx_bytes': int(iface.get('tx-byte', 0)),
+                'type': iface.get('type', '')
+            })
+        
+        return interface_list
+    except Exception as e:
+        logger.error(f"Error getting Mikrotik interfaces: {e}")
+        return []
+
+async def snmp_get_olt(ip_address: str, oid: str, community: str = "public", port: int = 161):
+    """SNMP GET operation for OLT devices (fallback for non-Mikrotik)"""
+    try:
+        # Simulate SNMP for OLT devices - in production, use real SNMP library
         await asyncio.sleep(0.1)
         
-        # Simulate different responses based on OID
         if "1.3.6.1.2.1.1.3.0" in oid:  # System uptime
-            return str(random.randint(500000, 10000000))  # Random uptime in timeticks
-        elif "1.3.6.1.4.1.14988.1.1.3.14.0" in oid:  # Mikrotik CPU
-            return str(random.randint(10, 80))  # Random CPU usage
-        elif "1.3.6.1.2.1.25.2.2.0" in oid:  # Memory total
-            return str(random.randint(1000000, 8000000))  # Random memory total
-        elif "1.3.6.1.2.1.25.2.3.1.6.1" in oid:  # Memory used
-            return str(random.randint(200000, 4000000))  # Random memory used
+            return str(random.randint(500000, 10000000))
+        elif "1.3.6.1.2.1.2.2.1.10" in oid:  # Interface in octets
+            return str(random.randint(1000000, 100000000))
+        elif "1.3.6.1.2.1.2.2.1.16" in oid:  # Interface out octets
+            return str(random.randint(1000000, 100000000))
         else:
             return str(random.randint(1, 100))
     except Exception as e:
-        logger.error(f"Simulated SNMP error for {ip_address}: {e}")
+        logger.error(f"SNMP error for OLT {ip_address}: {e}")
         return None
 
 async def check_device_status(device: Dict):
