@@ -428,7 +428,7 @@ async def create_maintenance_log(maintenance: MaintenanceLog, current_user: str 
 
 # Network Tools
 @app.post("/api/tools/ping")
-async def ping_host(host: str, current_user: str = Depends(get_current_user)):
+async def ping_host(host: str = Form(...), current_user: str = Depends(get_current_user)):
     import subprocess
     try:
         result = subprocess.run(['ping', '-c', '4', host], capture_output=True, text=True, timeout=10)
@@ -437,13 +437,160 @@ async def ping_host(host: str, current_user: str = Depends(get_current_user)):
         return {"success": False, "error": str(e)}
 
 @app.post("/api/tools/traceroute")
-async def traceroute_host(host: str, current_user: str = Depends(get_current_user)):
+async def traceroute_host(host: str = Form(...), current_user: str = Depends(get_current_user)):
     import subprocess
     try:
         result = subprocess.run(['traceroute', host], capture_output=True, text=True, timeout=30)
         return {"success": result.returncode == 0, "output": result.stdout}
     except Exception as e:
         return {"success": False, "error": str(e)}
+
+# Settings Management
+@app.get("/api/settings")
+async def get_settings(current_user: str = Depends(get_current_user)):
+    settings = await db.settings.find_one()
+    if not settings:
+        # Create default settings
+        default_settings = {
+            "id": str(uuid.uuid4()),
+            "telegram_bot_token": "",
+            "telegram_chat_id": "",
+            "system_name": "Network Monitoring System",
+            "company_name": "",
+            "updated_at": datetime.utcnow(),
+            "updated_by": current_user
+        }
+        await db.settings.insert_one(default_settings)
+        settings = default_settings
+    
+    settings["id"] = str(settings["_id"])
+    del settings["_id"]
+    return settings
+
+@app.put("/api/settings")
+async def update_settings(settings: Settings, current_user: str = Depends(get_current_user)):
+    settings_dict = settings.dict(exclude={"id"})
+    settings_dict["updated_at"] = datetime.utcnow()
+    settings_dict["updated_by"] = current_user
+    
+    existing_settings = await db.settings.find_one()
+    if existing_settings:
+        await db.settings.update_one({"_id": existing_settings["_id"]}, {"$set": settings_dict})
+    else:
+        settings_dict["id"] = str(uuid.uuid4())
+        await db.settings.insert_one(settings_dict)
+    
+    return {"message": "Settings updated successfully"}
+
+@app.post("/api/settings/test-telegram")
+async def test_telegram(current_user: str = Depends(get_current_user)):
+    settings = await db.settings.find_one()
+    if not settings or not settings.get("telegram_bot_token") or not settings.get("telegram_chat_id"):
+        raise HTTPException(status_code=400, detail="Telegram configuration not complete")
+    
+    # Test telegram with current settings
+    try:
+        url = f"https://api.telegram.org/bot{settings['telegram_bot_token']}/sendMessage"
+        data = {
+            "chat_id": settings["telegram_chat_id"],
+            "text": "🧪 <b>Test Notification</b>\n\nTelegram bot berhasil dikonfigurasi!\n\n✅ Notifikasi sistem sekarang aktif.",
+            "parse_mode": "HTML"
+        }
+        response = requests.post(url, json=data, timeout=10)
+        
+        if response.status_code == 200:
+            return {"success": True, "message": "Test notification sent successfully"}
+        else:
+            return {"success": False, "message": f"Telegram API error: {response.text}"}
+    except Exception as e:
+        return {"success": False, "message": f"Failed to send test: {str(e)}"}
+
+# Voucher Management
+@app.get("/api/vouchers")
+async def get_vouchers(current_user: str = Depends(get_current_user)):
+    vouchers = []
+    async for voucher in db.vouchers.find().sort("created_at", -1):
+        voucher["id"] = str(voucher["_id"])
+        del voucher["_id"]
+        vouchers.append(voucher)
+    return vouchers
+
+@app.post("/api/vouchers")
+async def create_voucher(voucher: Voucher, current_user: str = Depends(get_current_user)):
+    voucher_dict = voucher.dict(exclude={"id"})
+    voucher_dict["created_at"] = datetime.utcnow()
+    voucher_dict["expires_at"] = datetime.utcnow() + timedelta(days=voucher.validity_period)
+    
+    result = await db.vouchers.insert_one(voucher_dict)
+    voucher_dict["id"] = str(result.inserted_id)
+    
+    return voucher_dict
+
+@app.put("/api/vouchers/{voucher_id}")
+async def update_voucher(voucher_id: str, voucher: Voucher, current_user: str = Depends(get_current_user)):
+    voucher_dict = voucher.dict(exclude={"id"})
+    voucher_dict["expires_at"] = datetime.utcnow() + timedelta(days=voucher.validity_period)
+    
+    result = await db.vouchers.update_one({"_id": ObjectId(voucher_id)}, {"$set": voucher_dict})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Voucher not found")
+    
+    return {"message": "Voucher updated successfully"}
+
+@app.delete("/api/vouchers/{voucher_id}")
+async def delete_voucher(voucher_id: str, current_user: str = Depends(get_current_user)):
+    result = await db.vouchers.delete_one({"_id": ObjectId(voucher_id)})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Voucher not found")
+    
+    return {"message": "Voucher deleted successfully"}
+
+@app.post("/api/vouchers/generate")
+async def generate_vouchers(
+    profile: str = Form(...),
+    quantity: int = Form(...),
+    time_limit: int = Form(0),
+    data_limit: int = Form(0),
+    validity_period: int = Form(30),
+    price: float = Form(0),
+    prefix: str = Form("USER"),
+    current_user: str = Depends(get_current_user)
+):
+    """Generate multiple vouchers at once"""
+    if quantity > 1000:
+        raise HTTPException(status_code=400, detail="Maximum 1000 vouchers per batch")
+    
+    vouchers = []
+    for i in range(quantity):
+        # Generate unique code and credentials
+        voucher_code = f"{prefix}{random.randint(100000, 999999)}"
+        username = f"{prefix.lower()}{random.randint(10000, 99999)}"
+        password = ''.join(random.choices('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', k=8))
+        
+        voucher_dict = {
+            "id": str(uuid.uuid4()),
+            "code": voucher_code,
+            "username": username,
+            "password": password,
+            "profile": profile,
+            "time_limit": time_limit,
+            "data_limit": data_limit,
+            "validity_period": validity_period,
+            "price": price,
+            "status": "active",
+            "created_at": datetime.utcnow(),
+            "expires_at": datetime.utcnow() + timedelta(days=validity_period)
+        }
+        
+        await db.vouchers.insert_one(voucher_dict)
+        voucher_dict["id"] = voucher_dict["_id"] = str(voucher_dict.get("_id", ""))
+        vouchers.append(voucher_dict)
+    
+    return {
+        "message": f"Successfully generated {quantity} vouchers",
+        "vouchers": vouchers[:10],  # Return first 10 for preview
+        "total_generated": quantity
+    }
 
 # Background Tasks
 async def monitoring_task():
