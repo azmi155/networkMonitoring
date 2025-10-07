@@ -15,21 +15,16 @@ function Login({ onLogin }) {
     setLoading(true);
 
     try {
-      console.log('Attempting login with:', credentials.username);
-      console.log('API URL:', process.env.REACT_APP_BACKEND_URL || 'http://localhost:8001');
-      
       const params = new URLSearchParams();
       params.append('username', credentials.username);
       params.append('password', credentials.password);
 
-      console.log('Sending request to /api/auth/login');
       const response = await axios.post('/api/auth/login', params, {
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
       });
       
-      console.log('Login response:', response.data);
       onLogin(response.data.access_token, response.data.user);
       
     } catch (error) {
