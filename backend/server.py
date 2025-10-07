@@ -154,29 +154,24 @@ async def send_telegram_notification(message: str):
         return False
 
 async def snmp_get(ip_address: str, oid: str, community: str = "public", port: int = 161):
-    """Perform SNMP GET operation"""
+    """Simulate SNMP GET operation for demo purposes"""
     try:
-        iterator = getCmd(
-            SnmpEngine(),
-            CommunityData(community),
-            UdpTransportTarget((ip_address, port)),
-            ContextData(),
-            ObjectType(ObjectIdentity(oid)),
-        )
+        # Simulate network delay
+        await asyncio.sleep(0.1)
         
-        errorIndication, errorStatus, errorIndex, varBinds = next(iterator)
-        
-        if errorIndication:
-            logger.error(f"SNMP Error: {errorIndication}")
-            return None
-        elif errorStatus:
-            logger.error(f"SNMP Error: {errorStatus.prettyPrint()} at {errorIndex and varBinds[int(errorIndex) - 1][0] or '?'}")
-            return None
+        # Simulate different responses based on OID
+        if "1.3.6.1.2.1.1.3.0" in oid:  # System uptime
+            return str(random.randint(500000, 10000000))  # Random uptime in timeticks
+        elif "1.3.6.1.4.1.14988.1.1.3.14.0" in oid:  # Mikrotik CPU
+            return str(random.randint(10, 80))  # Random CPU usage
+        elif "1.3.6.1.2.1.25.2.2.0" in oid:  # Memory total
+            return str(random.randint(1000000, 8000000))  # Random memory total
+        elif "1.3.6.1.2.1.25.2.3.1.6.1" in oid:  # Memory used
+            return str(random.randint(200000, 4000000))  # Random memory used
         else:
-            for varBind in varBinds:
-                return str(varBind[1])
+            return str(random.randint(1, 100))
     except Exception as e:
-        logger.error(f"SNMP GET error for {ip_address}: {e}")
+        logger.error(f"Simulated SNMP error for {ip_address}: {e}")
         return None
 
 async def check_device_status(device: Dict):
