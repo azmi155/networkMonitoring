@@ -153,7 +153,12 @@ function DeviceManagement() {
     );
   };
 
-  const formatUptime = (seconds) => {
+  const formatUptime = (seconds, uptimeRaw) => {
+    // Handle Mikrotik uptime format (e.g., "1w2d3h4m5s")
+    if (uptimeRaw && typeof uptimeRaw === 'string') {
+      return uptimeRaw;
+    }
+    
     if (!seconds) return 'N/A';
     
     const days = Math.floor(seconds / 86400);
