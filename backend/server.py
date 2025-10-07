@@ -213,7 +213,7 @@ async def check_device_status(device: Dict):
 
 # Authentication
 @app.post("/api/auth/login")
-async def login(username: str, password: str):
+async def login(username: str = Form(...), password: str = Form(...)):
     user = await db.users.find_one({"username": username})
     if not user or not bcrypt.checkpw(password.encode('utf-8'), user["password_hash"].encode('utf-8')):
         raise HTTPException(status_code=401, detail="Invalid credentials")
