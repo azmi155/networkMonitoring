@@ -6,10 +6,12 @@ import {
   Network, 
   Users, 
   CreditCard, 
+  Ticket,
   Wrench, 
   Terminal,
   BarChart3,
-  Wifi
+  Wifi,
+  Settings
 } from 'lucide-react';
 
 function Sidebar({ isOpen }) {
