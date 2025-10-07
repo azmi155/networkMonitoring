@@ -162,18 +162,20 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
 
 async def send_telegram_notification(message: str):
     """Send notification via Telegram bot"""
-    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
-        logger.warning("Telegram configuration not set")
-        return False
-    
     try:
-        url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+        # Get settings from database
+        settings = await db.settings.find_one()
+        if not settings or not settings.get("telegram_bot_token") or not settings.get("telegram_chat_id"):
+            logger.warning("Telegram configuration not set in database")
+            return False
+        
+        url = f"https://api.telegram.org/bot{settings['telegram_bot_token']}/sendMessage"
         data = {
-            "chat_id": TELEGRAM_CHAT_ID,
+            "chat_id": settings["telegram_chat_id"],
             "text": message,
             "parse_mode": "HTML"
         }
-        response = requests.post(url, json=data)
+        response = requests.post(url, json=data, timeout=10)
         return response.status_code == 200
     except Exception as e:
         logger.error(f"Failed to send Telegram notification: {e}")
