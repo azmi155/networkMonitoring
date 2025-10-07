@@ -15,15 +15,34 @@ function Login({ onLogin }) {
     setLoading(true);
 
     try {
+      console.log('Attempting login with:', credentials.username);
+      console.log('API URL:', process.env.REACT_APP_BACKEND_URL || 'http://localhost:8001');
+      
       const formData = new FormData();
       formData.append('username', credentials.username);
       formData.append('password', credentials.password);
 
-      const response = await axios.post('/api/auth/login', formData);
+      console.log('Sending request to /api/auth/login');
+      const response = await axios.post('/api/auth/login', formData, {
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+      });
       
+      console.log('Login response:', response.data);
       onLogin(response.data.access_token, response.data.user);
+      
     } catch (error) {
-      toast.error('Login gagal! Periksa username dan password Anda.');
+      console.error('Login error:', error);
+      console.error('Error response:', error.response);
+      
+      if (error.response) {
+        toast.error(`Login gagal: ${error.response.data.detail || 'Server error'}`);
+      } else if (error.request) {
+        toast.error('Tidak dapat terhubung ke server. Periksa koneksi Anda.');
+      } else {
+        toast.error('Login gagal! Periksa username dan password Anda.');
+      }
     } finally {
       setLoading(false);
     }
