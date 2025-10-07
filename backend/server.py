@@ -15,6 +15,10 @@ import requests
 import json
 import uuid
 import random
+import socket
+import time
+from librouteros import connect
+from librouteros.exceptions import TrapError, ConnectionError as RouterOSConnectionError
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
