@@ -116,8 +116,10 @@ function App() {
                   <Route path="/topology" element={<NetworkTopology />} />
                   <Route path="/clients" element={<ClientManagement />} />
                   <Route path="/billing" element={<BillingManagement />} />
+                  <Route path="/vouchers" element={<VoucherManagement />} />
                   <Route path="/maintenance" element={<MaintenanceManagement />} />
                   <Route path="/tools" element={<NetworkTools />} />
+                  <Route path="/settings" element={<Settings />} />
                   <Route path="*" element={<Navigate to="/" />} />
                 </Routes>
               </main>
