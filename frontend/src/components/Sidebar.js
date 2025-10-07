@@ -47,6 +47,12 @@ function Sidebar({ isOpen }) {
       color: 'text-emerald-600'
     },
     {
+      path: '/vouchers',
+      icon: Ticket,
+      label: 'Voucher Hotspot',
+      color: 'text-yellow-600'
+    },
+    {
       path: '/maintenance',
       icon: Wrench,
       label: 'Maintenance',
@@ -57,6 +63,12 @@ function Sidebar({ isOpen }) {
       icon: Terminal,
       label: 'Network Tools',
       color: 'text-indigo-600'
+    },
+    {
+      path: '/settings',
+      icon: Settings,
+      label: 'Settings',
+      color: 'text-gray-600'
     }
   ];
 
