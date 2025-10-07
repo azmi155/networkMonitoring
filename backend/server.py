@@ -18,7 +18,7 @@ import random
 import socket
 import time
 from librouteros import connect
-from librouteros.exceptions import TrapError, ConnectionError as RouterOSConnectionError
+from librouteros.exceptions import TrapError
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
