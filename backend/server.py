@@ -264,32 +264,73 @@ async def snmp_get_olt(ip_address: str, oid: str, community: str = "public", por
         return None
 
 async def check_device_status(device: Dict):
-    """Check device status via SNMP"""
+    """Check device status via RouterOS API for Mikrotik or SNMP for OLT"""
     status_data = {
         "device_id": str(device["_id"]),
         "timestamp": datetime.utcnow(),
         "is_online": False
     }
     
-    # Check if device is reachable
-    system_uptime = await snmp_get(device["ip_address"], "1.3.6.1.2.1.1.3.0", device["snmp_community"])
-    
-    if system_uptime:
-        status_data["is_online"] = True
-        status_data["uptime"] = int(system_uptime) // 100  # Convert to seconds
-        
-        # Get CPU usage (Mikrotik specific)
+    try:
         if device["device_type"] == "mikrotik":
-            cpu_usage = await snmp_get(device["ip_address"], "1.3.6.1.4.1.14988.1.1.3.14.0", device["snmp_community"])
-            if cpu_usage:
-                status_data["cpu_usage"] = float(cpu_usage)
+            # Use RouterOS API for Mikrotik devices
+            if not device.get("username") or not device.get("password"):
+                logger.warning(f"Mikrotik device {device['name']} missing username/password")
+                return status_data
+            
+            api = await connect_mikrotik(
+                device["ip_address"], 
+                device["username"], 
+                device["password"],
+                device.get("api_port", 8728)
+            )
+            
+            if api:
+                status_data["is_online"] = True
+                
+                # Get system information
+                system_info = await get_mikrotik_system_info(api)
+                if system_info:
+                    status_data["uptime_raw"] = system_info["uptime"]
+                    status_data["cpu_usage"] = system_info["cpu_load"]
+                    
+                    # Calculate memory usage percentage
+                    if system_info["total_memory"] > 0:
+                        used_memory = system_info["total_memory"] - system_info["free_memory"]
+                        status_data["memory_usage"] = (used_memory / system_info["total_memory"]) * 100
+                
+                # Get interfaces
+                interfaces = await get_mikrotik_interfaces(api)
+                status_data["interfaces"] = interfaces
+                
+                # Close connection
+                try:
+                    api.close()
+                except:
+                    pass
         
-        # Get memory info
-        memory_total = await snmp_get(device["ip_address"], "1.3.6.1.2.1.25.2.2.0", device["snmp_community"])
-        memory_used = await snmp_get(device["ip_address"], "1.3.6.1.2.1.25.2.3.1.6.1", device["snmp_community"])
-        
-        if memory_total and memory_used:
-            status_data["memory_usage"] = (float(memory_used) / float(memory_total)) * 100
+        else:  # OLT device - use SNMP
+            community = device.get("snmp_community", "public")
+            uptime = await snmp_get_olt(device["ip_address"], "1.3.6.1.2.1.1.3.0", community)
+            
+            if uptime:
+                status_data["is_online"] = True
+                status_data["uptime"] = int(uptime) // 100  # Convert timeticks to seconds
+                
+                # Get interface stats for OLT
+                in_octets = await snmp_get_olt(device["ip_address"], "1.3.6.1.2.1.2.2.1.10.1", community)
+                out_octets = await snmp_get_olt(device["ip_address"], "1.3.6.1.2.1.2.2.1.16.1", community)
+                
+                if in_octets and out_octets:
+                    status_data["interfaces"] = [{
+                        "name": "ether1",
+                        "in_octets": int(in_octets),
+                        "out_octets": int(out_octets),
+                        "running": True
+                    }]
+    
+    except Exception as e:
+        logger.error(f"Error checking device status for {device['name']}: {e}")
     
     return status_data
 
