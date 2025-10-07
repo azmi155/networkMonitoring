@@ -356,33 +356,90 @@ function DeviceManagement() {
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      SNMP Community
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.snmp_community}
-                      onChange={(e) => setFormData({...formData, snmp_community: e.target.value})}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      placeholder="public"
-                    />
-                  </div>
+                {/* Connection Settings - Dynamic based on device type */}
+                {formData.device_type === 'mikrotik' ? (
+                  <div className="space-y-4">
+                    <h4 className="text-md font-medium text-gray-900 border-b pb-2">Mikrotik RouterOS API Connection</h4>
+                    
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                          Username *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={formData.username}
+                          onChange={(e) => setFormData({...formData, username: e.target.value})}
+                          className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          placeholder="admin"
+                          data-testid="mikrotik-username-input"
+                        />
+                      </div>
 
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      SNMP Port
-                    </label>
-                    <input
-                      type="number"
-                      value={formData.snmp_port}
-                      onChange={(e) => setFormData({...formData, snmp_port: parseInt(e.target.value)})}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      placeholder="161"
-                    />
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                          Password *
+                        </label>
+                        <input
+                          type="password"
+                          required
+                          value={formData.password}
+                          onChange={(e) => setFormData({...formData, password: e.target.value})}
+                          className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          placeholder="password"
+                          data-testid="mikrotik-password-input"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        API Port
+                      </label>
+                      <input
+                        type="number"
+                        value={formData.api_port}
+                        onChange={(e) => setFormData({...formData, api_port: parseInt(e.target.value)})}
+                        className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        placeholder="8728"
+                      />
+                      <p className="text-xs text-gray-500 mt-1">Default RouterOS API port: 8728</p>
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="space-y-4">
+                    <h4 className="text-md font-medium text-gray-900 border-b pb-2">OLT SNMP Connection</h4>
+                    
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                          SNMP Community
+                        </label>
+                        <input
+                          type="text"
+                          value={formData.snmp_community}
+                          onChange={(e) => setFormData({...formData, snmp_community: e.target.value})}
+                          className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          placeholder="public"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                          SNMP Port
+                        </label>
+                        <input
+                          type="number"
+                          value={formData.snmp_port}
+                          onChange={(e) => setFormData({...formData, snmp_port: parseInt(e.target.value)})}
+                          className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          placeholder="161"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
