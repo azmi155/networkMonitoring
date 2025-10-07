@@ -27,10 +27,7 @@ function Login({ onLogin }) {
       
       onLogin(response.data.access_token, response.data.user);
       
-    } catch (error) {
-      console.error('Login error:', error);
-      console.error('Error response:', error.response);
-      
+    } catch (error) {      
       if (error.response) {
         toast.error(`Login gagal: ${error.response.data.detail || 'Server error'}`);
       } else if (error.request) {
