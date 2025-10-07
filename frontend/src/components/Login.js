@@ -138,6 +138,13 @@ function Login({ onLogin }) {
             <p className="text-sm text-blue-800 font-medium">Kredensial Default:</p>
             <p className="text-sm text-blue-600">Username: admin</p>
             <p className="text-sm text-blue-600">Password: admin123</p>
+            <button
+              type="button"
+              onClick={() => setCredentials({ username: 'admin', password: 'admin123' })}
+              className="mt-2 w-full bg-blue-100 text-blue-700 px-3 py-2 rounded-lg hover:bg-blue-200 transition-colors text-sm"
+            >
+              Auto Fill Credentials
+            </button>
           </div>
         </div>
 
