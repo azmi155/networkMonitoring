@@ -12,6 +12,8 @@ import ClientManagement from './components/ClientManagement';
 import BillingManagement from './components/BillingManagement';
 import MaintenanceManagement from './components/MaintenanceManagement';
 import NetworkTools from './components/NetworkTools';
+import Settings from './components/Settings';
+import VoucherManagement from './components/VoucherManagement';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 
