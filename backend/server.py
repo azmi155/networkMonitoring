@@ -617,10 +617,24 @@ async def create_device(device: Device, current_user: str = Depends(get_current_
     
     result = await db.devices.insert_one(device_dict)
     
-    # Return with string id and ISO datetime
-    return_dict = device_dict.copy()
-    return_dict["id"] = str(result.inserted_id)
-    return_dict["created_at"] = device_dict["created_at"].isoformat()
+    # Return with string id and ISO datetime - avoid ObjectId serialization issues
+    return_dict = {
+        "id": str(result.inserted_id),
+        "name": device.name,
+        "device_type": device.device_type,
+        "ip_address": device.ip_address,
+        "username": device.username,
+        "password": device.password,
+        "api_port": device.api_port,
+        "snmp_community": device.snmp_community,
+        "snmp_port": device.snmp_port,
+        "location": device.location,
+        "description": device.description,
+        "status": device.status,
+        "created_at": device_dict["created_at"].isoformat(),
+        "last_seen": device.last_seen.isoformat() if device.last_seen else None,
+        "coordinates": device.coordinates
+    }
     
     # Send Telegram notification
     await send_telegram_notification(f"🆕 New device added: {device.name} ({device.ip_address})")
