@@ -744,6 +744,60 @@ async def get_device_status(device_id: str, current_user: str = Depends(get_curr
     
     return status
 
+async def get_mikrotik_active_users(api):
+    """Get active hotspot and PPPoE users from Mikrotik"""
+    try:
+        active_users = {
+            "hotspot": 0,
+            "pppoe": 0,
+            "total": 0,
+            "users": []
+        }
+        
+        # Get active hotspot users
+        try:
+            hotspot_active = await asyncio.get_event_loop().run_in_executor(
+                None,
+                lambda: list(api.path('ip', 'hotspot', 'active'))
+            )
+            active_users["hotspot"] = len(hotspot_active)
+            for user in hotspot_active:
+                active_users["users"].append({
+                    "username": user.get("user", "unknown"),
+                    "type": "hotspot",
+                    "ip": user.get("address", ""),
+                    "uptime": user.get("uptime", ""),
+                    "bytes_in": int(user.get("bytes-in", 0)),
+                    "bytes_out": int(user.get("bytes-out", 0))
+                })
+        except Exception as e:
+            logger.warning(f"Error getting hotspot active users: {e}")
+        
+        # Get active PPPoE users
+        try:
+            pppoe_active = await asyncio.get_event_loop().run_in_executor(
+                None,
+                lambda: list(api.path('ppp', 'active'))
+            )
+            active_users["pppoe"] = len(pppoe_active)
+            for user in pppoe_active:
+                active_users["users"].append({
+                    "username": user.get("name", "unknown"),
+                    "type": "pppoe",
+                    "ip": user.get("address", ""),
+                    "uptime": user.get("uptime", ""),
+                    "bytes_in": int(user.get("bytes-in", 0)) if user.get("bytes-in") else 0,
+                    "bytes_out": int(user.get("bytes-out", 0)) if user.get("bytes-out") else 0
+                })
+        except Exception as e:
+            logger.warning(f"Error getting PPPoE active users: {e}")
+        
+        active_users["total"] = active_users["hotspot"] + active_users["pppoe"]
+        return active_users
+    except Exception as e:
+        logger.error(f"Error getting Mikrotik active users: {e}")
+        return {"hotspot": 0, "pppoe": 0, "total": 0, "users": []}
+
 @app.get("/api/monitoring/overview")
 async def get_monitoring_overview(current_user: str = Depends(get_current_user)):
     total_devices = await db.devices.count_documents({})
@@ -758,15 +812,49 @@ async def get_monitoring_overview(current_user: str = Depends(get_current_user))
         if latest_status and latest_status.get("is_online"):
             online_devices += 1
     
+    # Get total clients from database
     total_clients = await db.clients.count_documents({})
-    active_clients = await db.clients.count_documents({"status": "active"})
+    db_active_clients = await db.clients.count_documents({"status": "active"})
+    
+    # Get real-time active clients from Mikrotik devices
+    realtime_active_clients = 0
+    hotspot_users = 0
+    pppoe_users = 0
+    
+    # Get active users from first online Mikrotik device
+    async for device in db.devices.find({"device_type": "mikrotik"}):
+        if device.get("username") and device.get("password"):
+            api = await connect_mikrotik(
+                device["ip_address"],
+                device["username"],
+                device["password"],
+                device.get("api_port", 8728)
+            )
+            
+            if api:
+                active_users = await get_mikrotik_active_users(api)
+                realtime_active_clients += active_users["total"]
+                hotspot_users += active_users["hotspot"]
+                pppoe_users += active_users["pppoe"]
+                
+                try:
+                    api.close()
+                except:
+                    pass
+                
+                # Only get from first online device for now
+                break
     
     return {
         "total_devices": total_devices,
         "online_devices": online_devices,
         "offline_devices": total_devices - online_devices,
         "total_clients": total_clients,
-        "active_clients": active_clients
+        "active_clients": db_active_clients,
+        "realtime_active_clients": realtime_active_clients,
+        "hotspot_active": hotspot_users,
+        "pppoe_active": pppoe_users,
+        "last_updated": datetime.utcnow().isoformat()
     }
 
 # Network Topology
