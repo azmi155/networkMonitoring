@@ -478,6 +478,29 @@ function DeviceManagement() {
                       />
                       <p className="text-xs text-gray-500 mt-1">Default RouterOS API port: 8728</p>
                     </div>
+
+                    {/* Test Connection Button */}
+                    <div className="col-span-2">
+                      <button
+                        type="button"
+                        onClick={handleTestConnection}
+                        disabled={testingConnection}
+                        className="w-full bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition-colors flex items-center justify-center space-x-2 disabled:opacity-50"
+                        data-testid="test-connection-button"
+                      >
+                        {testingConnection ? (
+                          <>
+                            <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+                            <span>Testing...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Activity className="h-4 w-4" />
+                            <span>Test Connection</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <div className="space-y-4">
