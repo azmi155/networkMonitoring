@@ -1077,8 +1077,13 @@ async def get_network_topology(current_user: str = Depends(get_current_user)):
 
 # Mikrotik Configuration Management
 @app.get("/api/mikrotik/{device_id}/hotspot/users")
-async def get_mikrotik_hotspot_users(device_id: str, current_user: str = Depends(get_current_user)):
-    """Get all hotspot users from Mikrotik device"""
+async def get_mikrotik_hotspot_users(
+    device_id: str, 
+    limit: int = 100,
+    offset: int = 0,
+    current_user: str = Depends(get_current_user)
+):
+    """Get hotspot users from Mikrotik device with pagination"""
     try:
         device = await db.devices.find_one({"_id": ObjectId(device_id), "device_type": "mikrotik"})
         if not device:
@@ -1094,13 +1099,22 @@ async def get_mikrotik_hotspot_users(device_id: str, current_user: str = Depends
         if not api:
             raise HTTPException(status_code=500, detail="Failed to connect to Mikrotik")
         
-        users = await asyncio.get_event_loop().run_in_executor(
-            None,
-            lambda: list(api.path('ip', 'hotspot', 'user'))
+        # Get users with timeout
+        users = await asyncio.wait_for(
+            asyncio.get_event_loop().run_in_executor(
+                None,
+                lambda: list(api.path('ip', 'hotspot', 'user'))
+            ),
+            timeout=10.0  # 10 second timeout
         )
         
+        total = len(users)
+        
+        # Apply pagination
+        paginated_users = users[offset:offset + limit]
+        
         user_list = []
-        for user in users:
+        for user in paginated_users:
             user_list.append({
                 "id": user.get(".id"),
                 "name": user.get("name"),
@@ -1118,7 +1132,16 @@ async def get_mikrotik_hotspot_users(device_id: str, current_user: str = Depends
         except:
             pass
         
-        return {"users": user_list, "total": len(user_list)}
+        return {
+            "users": user_list, 
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": offset + limit < total
+        }
+    except asyncio.TimeoutError:
+        logger.error(f"Timeout getting hotspot users from {device_id}")
+        raise HTTPException(status_code=504, detail="Request timeout - Mikrotik not responding")
     except Exception as e:
         logger.error(f"Error getting hotspot users: {e}")
         raise HTTPException(status_code=500, detail=str(e))
