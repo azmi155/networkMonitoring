@@ -189,22 +189,44 @@ async def send_telegram_notification(message: str):
         logger.error(f"Failed to send Telegram notification: {e}")
         return False
 
+def parse_host_port(address: str, default_port: int = 8728):
+    """Parse host and port from address string. Supports domain:port or IP:port format"""
+    if ':' in address:
+        parts = address.rsplit(':', 1)  # Split from right to handle IPv6
+        try:
+            port = int(parts[1])
+            return parts[0], port
+        except (ValueError, IndexError):
+            return address, default_port
+    return address, default_port
+
 async def connect_mikrotik(ip_address: str, username: str, password: str, port: int = 8728):
-    """Connect to Mikrotik device using RouterOS API - supports both IP addresses and domain names"""
+    """Connect to Mikrotik device using RouterOS API - supports both IP addresses and domain names
+    
+    Args:
+        ip_address: Can be IP (192.168.1.1), domain (example.com), or domain:port (example.com:5603)
+        username: RouterOS username
+        password: RouterOS password
+        port: API port (default 8728), overridden if port is in ip_address
+    """
     try:
-        # First, try to resolve the hostname/domain to IP if needed
+        # Parse host and port from ip_address
+        host, parsed_port = parse_host_port(ip_address, port)
+        actual_port = parsed_port if ':' in ip_address else port
+        
+        # Try to resolve the hostname/domain to IP if needed
         try:
             # Test DNS resolution first
             resolved_ip = await asyncio.get_event_loop().run_in_executor(
                 None,
-                lambda: socket.gethostbyname(ip_address.split(':')[0])  # Remove port if present
+                lambda: socket.gethostbyname(host)
             )
-            logger.info(f"Resolved {ip_address} to {resolved_ip}")
+            logger.info(f"Resolved {host} to {resolved_ip}")
             host_to_connect = resolved_ip
         except socket.gaierror as dns_error:
-            logger.warning(f"DNS resolution failed for {ip_address}, trying direct connection: {dns_error}")
+            logger.warning(f"DNS resolution failed for {host}, trying direct connection: {dns_error}")
             # If DNS fails, try direct connection (might be IP already)
-            host_to_connect = ip_address.split(':')[0]  # Remove port if present
+            host_to_connect = host
         
         # Run connection in thread to avoid blocking
         api = await asyncio.get_event_loop().run_in_executor(
@@ -213,20 +235,20 @@ async def connect_mikrotik(ip_address: str, username: str, password: str, port: 
                 username=username, 
                 password=password, 
                 host=host_to_connect, 
-                port=port, 
+                port=actual_port, 
                 timeout=15  # Increased timeout for domain connections
             )
         )
-        logger.info(f"Successfully connected to Mikrotik at {ip_address}:{port}")
+        logger.info(f"Successfully connected to Mikrotik at {host_to_connect}:{actual_port}")
         return api
     except socket.timeout as e:
-        logger.error(f"Connection timeout to Mikrotik {ip_address}:{port} - {e}")
+        logger.error(f"Connection timeout to Mikrotik {ip_address}:{actual_port} - {e}")
         return None
     except ConnectionRefusedError as e:
-        logger.error(f"Connection refused by Mikrotik {ip_address}:{port} - {e}")
+        logger.error(f"Connection refused by Mikrotik {ip_address}:{actual_port} - Check if RouterOS API service is enabled and port is correct")
         return None
     except Exception as e:
-        logger.error(f"Failed to connect to Mikrotik {ip_address}:{port} - {type(e).__name__}: {e}")
+        logger.error(f"Failed to connect to Mikrotik {ip_address}:{actual_port} - {type(e).__name__}: {e}")
         return None
 
 async def get_mikrotik_system_info(api):
