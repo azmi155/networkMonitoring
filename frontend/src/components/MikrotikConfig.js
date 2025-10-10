@@ -60,8 +60,34 @@ function MikrotikConfig() {
     }
   };
 
-  const refreshData = async () => {
+  const shouldFetchData = (cacheKey) => {
+    const lastFetch = dataCache.lastFetch[cacheKey];
+    if (!lastFetch) return true;
+    
+    const elapsed = Date.now() - lastFetch;
+    return elapsed > dataCache.cacheDuration;
+  };
+
+  const updateCacheTimestamp = (cacheKey) => {
+    setDataCache(prev => ({
+      ...prev,
+      lastFetch: {
+        ...prev.lastFetch,
+        [cacheKey]: Date.now()
+      }
+    }));
+  };
+
+  const refreshData = async (force = false) => {
     if (!selectedDevice) return;
+    
+    const cacheKey = `${selectedDevice.id}-${activeTab}`;
+    
+    // Check cache unless forced refresh
+    if (!force && !shouldFetchData(cacheKey)) {
+      console.log('Using cached data for', activeTab);
+      return;
+    }
     
     setLoading(true);
     try {
@@ -74,8 +100,10 @@ function MikrotikConfig() {
       } else if (activeTab === 'pppoe-active') {
         await fetchPPPoEActive();
       }
+      updateCacheTimestamp(cacheKey);
     } catch (error) {
       console.error('Error refreshing data:', error);
+      toast.error('Gagal memuat data. Silakan coba lagi.');
     } finally {
       setLoading(false);
     }
