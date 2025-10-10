@@ -57,6 +57,10 @@ function MikrotikConfig() {
         await fetchHotspotUsers();
       } else if (activeTab === 'hotspot-profiles') {
         await fetchHotspotProfiles();
+      } else if (activeTab === 'pppoe-secrets') {
+        await fetchPPPoESecrets();
+      } else if (activeTab === 'pppoe-active') {
+        await fetchPPPoEActive();
       }
     } catch (error) {
       console.error('Error refreshing data:', error);
