@@ -460,7 +460,7 @@ function DeviceManagement() {
 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
-                    IP Address *
+                    IP Address / Domain *
                   </label>
                   <input
                     type="text"
@@ -468,9 +468,12 @@ function DeviceManagement() {
                     value={formData.ip_address}
                     onChange={(e) => setFormData({...formData, ip_address: e.target.value})}
                     className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    placeholder="192.168.1.1"
+                    placeholder="192.168.1.1 atau domain.com:5603"
                     data-testid="ip-address-input"
                   />
+                  <p className="text-xs text-gray-500 mt-1">
+                    Masukkan IP address atau domain. Untuk port custom, gunakan format: domain.com:port
+                  </p>
                 </div>
 
                 {/* Connection Settings - Dynamic based on device type */}
