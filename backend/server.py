@@ -423,6 +423,176 @@ async def health_check():
         "version": "1.0.0"
     }
 
+# User Management (Superadmin only)
+async def get_current_user_with_role(credentials: HTTPAuthorizationCredentials = Depends(security)):
+    """Get current user with full details including role"""
+    try:
+        token = credentials.credentials
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        username = payload.get("sub")
+        if not username:
+            raise HTTPException(status_code=401, detail="Invalid token")
+        
+        user = await db.users.find_one({"username": username})
+        if not user:
+            raise HTTPException(status_code=401, detail="User not found")
+        
+        return user
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Token expired")
+    except jwt.JWTError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+async def require_admin(user: dict = Depends(get_current_user_with_role)):
+    """Require admin role for access"""
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return user
+
+@app.get("/api/users")
+async def get_users(current_user: dict = Depends(require_admin)):
+    """Get all users (admin only)"""
+    users = []
+    async for user in db.users.find():
+        user["id"] = str(user["_id"])
+        del user["_id"]
+        del user["password_hash"]  # Don't send password hash
+        
+        # Convert datetime objects to ISO strings
+        if "created_at" in user and isinstance(user["created_at"], datetime):
+            user["created_at"] = user["created_at"].isoformat()
+        
+        users.append(user)
+    return users
+
+@app.get("/api/users/{user_id}")
+async def get_user(user_id: str, current_user: dict = Depends(require_admin)):
+    """Get user by ID (admin only)"""
+    try:
+        user = await db.users.find_one({"_id": ObjectId(user_id)})
+    except Exception as e:
+        raise HTTPException(status_code=400, detail="Invalid user ID format")
+    
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    user["id"] = str(user["_id"])
+    del user["_id"]
+    del user["password_hash"]
+    
+    if "created_at" in user and isinstance(user["created_at"], datetime):
+        user["created_at"] = user["created_at"].isoformat()
+    
+    return user
+
+@app.put("/api/users/{user_id}")
+async def update_user(
+    user_id: str,
+    username: str = Form(None),
+    email: str = Form(None),
+    full_name: str = Form(None),
+    role: str = Form(None),
+    is_active: bool = Form(None),
+    current_user: dict = Depends(require_admin)
+):
+    """Update user (admin only)"""
+    try:
+        existing_user = await db.users.find_one({"_id": ObjectId(user_id)})
+    except Exception as e:
+        raise HTTPException(status_code=400, detail="Invalid user ID format")
+    
+    if not existing_user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    update_data = {}
+    
+    if username and username != existing_user.get("username"):
+        # Check if new username already exists
+        username_exists = await db.users.find_one({"username": username, "_id": {"$ne": ObjectId(user_id)}})
+        if username_exists:
+            raise HTTPException(status_code=400, detail="Username already exists")
+        update_data["username"] = username
+    
+    if email and email != existing_user.get("email"):
+        # Check if new email already exists
+        email_exists = await db.users.find_one({"email": email, "_id": {"$ne": ObjectId(user_id)}})
+        if email_exists:
+            raise HTTPException(status_code=400, detail="Email already exists")
+        update_data["email"] = email
+    
+    if full_name is not None:
+        update_data["full_name"] = full_name
+    
+    if role and role in ["admin", "operator", "viewer"]:
+        update_data["role"] = role
+    
+    if is_active is not None:
+        update_data["is_active"] = is_active
+    
+    if update_data:
+        await db.users.update_one({"_id": ObjectId(user_id)}, {"$set": update_data})
+        
+        # Send Telegram notification
+        await send_telegram_notification(f"👤 User updated: {existing_user['username']} by {current_user['username']}")
+    
+    return {"message": "User updated successfully"}
+
+@app.delete("/api/users/{user_id}")
+async def delete_user(user_id: str, current_user: dict = Depends(require_admin)):
+    """Delete user (admin only)"""
+    try:
+        user = await db.users.find_one({"_id": ObjectId(user_id)})
+    except Exception as e:
+        raise HTTPException(status_code=400, detail="Invalid user ID format")
+    
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Prevent deleting yourself
+    if str(user["_id"]) == str(current_user["_id"]):
+        raise HTTPException(status_code=400, detail="Cannot delete your own account")
+    
+    # Prevent deleting the last admin
+    if user.get("role") == "admin":
+        admin_count = await db.users.count_documents({"role": "admin"})
+        if admin_count <= 1:
+            raise HTTPException(status_code=400, detail="Cannot delete the last admin account")
+    
+    result = await db.users.delete_one({"_id": ObjectId(user_id)})
+    
+    # Send Telegram notification
+    await send_telegram_notification(f"🗑️ User deleted: {user['username']} by {current_user['username']}")
+    
+    return {"message": "User deleted successfully"}
+
+@app.post("/api/users/{user_id}/reset-password")
+async def reset_user_password(
+    user_id: str,
+    new_password: str = Form(...),
+    current_user: dict = Depends(require_admin)
+):
+    """Reset user password (admin only)"""
+    if len(new_password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
+    
+    try:
+        user = await db.users.find_one({"_id": ObjectId(user_id)})
+    except Exception as e:
+        raise HTTPException(status_code=400, detail="Invalid user ID format")
+    
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    # Hash new password
+    password_hash = bcrypt.hashpw(new_password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+    
+    await db.users.update_one({"_id": ObjectId(user_id)}, {"$set": {"password_hash": password_hash}})
+    
+    # Send Telegram notification
+    await send_telegram_notification(f"🔑 Password reset for user: {user['username']} by {current_user['username']}")
+    
+    return {"message": "Password reset successfully"}
+
 # Device Management
 @app.get("/api/devices")
 async def get_devices(current_user: str = Depends(get_current_user)):
