@@ -815,6 +815,126 @@ async def get_device_status(device_id: str, current_user: str = Depends(get_curr
     
     return status
 
+async def create_hotspot_profile_mikrotik(api, profile_name: str, rate_limit: str = "512k/2M"):
+    """Create or update hotspot user profile in Mikrotik"""
+    try:
+        # Check if profile exists
+        profiles = await asyncio.get_event_loop().run_in_executor(
+            None,
+            lambda: list(api.path('ip', 'hotspot', 'user', 'profile'))
+        )
+        
+        profile_exists = False
+        profile_id = None
+        for profile in profiles:
+            if profile.get('name') == profile_name:
+                profile_exists = True
+                profile_id = profile.get('.id')
+                break
+        
+        if profile_exists and profile_id:
+            # Update existing profile
+            await asyncio.get_event_loop().run_in_executor(
+                None,
+                lambda: api.path('ip', 'hotspot', 'user', 'profile').update(
+                    **{
+                        '.id': profile_id,
+                        'rate-limit': rate_limit
+                    }
+                )
+            )
+            logger.info(f"Updated hotspot profile: {profile_name} with rate-limit: {rate_limit}")
+        else:
+            # Create new profile
+            await asyncio.get_event_loop().run_in_executor(
+                None,
+                lambda: api.path('ip', 'hotspot', 'user', 'profile').add(
+                    name=profile_name,
+                    **{'rate-limit': rate_limit}
+                )
+            )
+            logger.info(f"Created hotspot profile: {profile_name} with rate-limit: {rate_limit}")
+        
+        return True
+    except Exception as e:
+        logger.error(f"Error creating/updating hotspot profile {profile_name}: {e}")
+        return False
+
+async def create_hotspot_user_mikrotik(api, username: str, password: str, profile: str, 
+                                       limit_uptime: str = None, comment: str = None):
+    """Create hotspot user in Mikrotik"""
+    try:
+        # Check if user exists
+        users = await asyncio.get_event_loop().run_in_executor(
+            None,
+            lambda: list(api.path('ip', 'hotspot', 'user'))
+        )
+        
+        user_exists = False
+        user_id = None
+        for user in users:
+            if user.get('name') == username:
+                user_exists = True
+                user_id = user.get('.id')
+                break
+        
+        user_data = {
+            'name': username,
+            'password': password,
+            'profile': profile
+        }
+        
+        if limit_uptime:
+            user_data['limit-uptime'] = limit_uptime
+        
+        if comment:
+            user_data['comment'] = comment
+        
+        if user_exists and user_id:
+            # Update existing user
+            user_data['.id'] = user_id
+            await asyncio.get_event_loop().run_in_executor(
+                None,
+                lambda: api.path('ip', 'hotspot', 'user').update(**user_data)
+            )
+            logger.info(f"Updated hotspot user: {username} with profile: {profile}")
+        else:
+            # Create new user
+            await asyncio.get_event_loop().run_in_executor(
+                None,
+                lambda: api.path('ip', 'hotspot', 'user').add(**user_data)
+            )
+            logger.info(f"Created hotspot user: {username} with profile: {profile}")
+        
+        return True
+    except Exception as e:
+        logger.error(f"Error creating/updating hotspot user {username}: {e}")
+        return False
+
+async def delete_hotspot_user_mikrotik(api, username: str):
+    """Delete hotspot user from Mikrotik"""
+    try:
+        users = await asyncio.get_event_loop().run_in_executor(
+            None,
+            lambda: list(api.path('ip', 'hotspot', 'user'))
+        )
+        
+        for user in users:
+            if user.get('name') == username:
+                user_id = user.get('.id')
+                await asyncio.get_event_loop().run_in_executor(
+                    None,
+                    lambda: api.path('ip', 'hotspot', 'user').remove(user_id)
+                )
+                logger.info(f"Deleted hotspot user: {username}")
+                return True
+        
+        logger.warning(f"Hotspot user not found: {username}")
+        return False
+    except Exception as e:
+        logger.error(f"Error deleting hotspot user {username}: {e}")
+        return False
+
 async def get_mikrotik_active_users(api):
     """Get active hotspot and PPPoE users from Mikrotik"""
     try:
