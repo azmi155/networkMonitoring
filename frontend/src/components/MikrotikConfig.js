@@ -151,12 +151,36 @@ function MikrotikConfig() {
     }
   };
 
-  const fetchPPPoESecrets = async () => {
+  const fetchPPPoESecrets = async (loadMore = false) => {
     try {
-      const response = await axios.get(`/api/mikrotik/${selectedDevice.id}/pppoe/secrets`);
-      setPppoeSecrets(response.data.secrets || []);
+      const offset = loadMore ? pagination.pppoeSecrets.offset + pagination.pppoeSecrets.limit : 0;
+      const response = await axios.get(`/api/mikrotik/${selectedDevice.id}/pppoe/secrets`, {
+        params: {
+          limit: pagination.pppoeSecrets.limit,
+          offset: offset
+        }
+      });
+      
+      if (loadMore) {
+        setPppoeSecrets(prev => [...prev, ...(response.data.secrets || [])]);
+      } else {
+        setPppoeSecrets(response.data.secrets || []);
+      }
+      
+      setPagination(prev => ({
+        ...prev,
+        pppoeSecrets: {
+          ...prev.pppoeSecrets,
+          offset: offset,
+          total: response.data.total || 0,
+          hasMore: response.data.has_more || false
+        }
+      }));
     } catch (error) {
-      toast.error('Gagal mengambil data PPPoE secrets');
+      const errorMsg = error.response?.status === 504 
+        ? 'Request timeout - Mikrotik lambat merespon' 
+        : 'Gagal mengambil data PPPoE secrets';
+      toast.error(errorMsg);
     }
   };
 
