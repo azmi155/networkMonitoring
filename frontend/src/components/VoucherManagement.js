@@ -52,8 +52,11 @@ function VoucherManagement() {
     data_limit: 0,
     validity_period: 30,
     price: 0,
-    prefix: 'USER'
+    prefix: 'USER',
+    sync_to_mikrotik: true
   });
+  
+  const [devices, setDevices] = useState([]);
 
   useEffect(() => {
     fetchVouchers();
