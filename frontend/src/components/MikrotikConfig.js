@@ -255,12 +255,13 @@ function MikrotikConfig() {
           <p className="text-gray-600 mt-2">Kelola konfigurasi Mikrotik langsung dari web</p>
         </div>
         <button
-          onClick={refreshData}
+          onClick={() => refreshData(true)}
           disabled={loading}
           className="flex items-center space-x-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
+          title="Force refresh data from Mikrotik"
         >
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          <span>Refresh</span>
+          <span>{loading ? 'Loading...' : 'Refresh'}</span>
         </button>
       </div>
 
