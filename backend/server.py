@@ -116,6 +116,7 @@ class User(BaseModel):
     username: str
     email: str
     password_hash: str
+    full_name: Optional[str] = None
     role: str = "operator"  # admin, operator, viewer
     is_active: bool = True
     created_at: Optional[datetime] = None
