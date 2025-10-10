@@ -11,7 +11,8 @@ import {
   Terminal,
   BarChart3,
   Wifi,
-  Settings
+  Settings,
+  UserCog
 } from 'lucide-react';
 
 function Sidebar({ isOpen }) {
