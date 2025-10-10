@@ -894,6 +894,55 @@ async def get_clients(current_user: str = Depends(get_current_user)):
         clients.append(client)
     return clients
 
+@app.get("/api/clients/active/realtime")
+async def get_active_clients_realtime(current_user: str = Depends(get_current_user)):
+    """Get real-time active clients from Mikrotik devices"""
+    all_active_users = []
+    summary = {
+        "total_active": 0,
+        "hotspot_active": 0,
+        "pppoe_active": 0,
+        "devices_checked": 0,
+        "devices_online": 0
+    }
+    
+    # Check all Mikrotik devices
+    async for device in db.devices.find({"device_type": "mikrotik"}):
+        summary["devices_checked"] += 1
+        
+        if device.get("username") and device.get("password"):
+            api = await connect_mikrotik(
+                device["ip_address"],
+                device["username"],
+                device["password"],
+                device.get("api_port", 8728)
+            )
+            
+            if api:
+                summary["devices_online"] += 1
+                active_users = await get_mikrotik_active_users(api)
+                
+                # Add device info to each user
+                for user in active_users["users"]:
+                    user["device_name"] = device["name"]
+                    user["device_ip"] = device["ip_address"]
+                    all_active_users.append(user)
+                
+                summary["total_active"] += active_users["total"]
+                summary["hotspot_active"] += active_users["hotspot"]
+                summary["pppoe_active"] += active_users["pppoe"]
+                
+                try:
+                    api.close()
+                except:
+                    pass
+    
+    return {
+        "summary": summary,
+        "active_users": all_active_users,
+        "timestamp": datetime.utcnow().isoformat()
+    }
+
 @app.post("/api/clients")
 async def create_client(client: Client, current_user: str = Depends(get_current_user)):
     client_dict = client.dict(exclude={"id"})
