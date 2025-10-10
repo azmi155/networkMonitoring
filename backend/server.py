@@ -867,6 +867,17 @@ async def test_device_connection(
             return {"success": False, "message": "Username dan password diperlukan untuk Mikrotik"}
         
         try:
+            # Try to resolve domain/hostname first
+            host_display = ip_address
+            try:
+                resolved_ip = await asyncio.get_event_loop().run_in_executor(
+                    None,
+                    lambda: socket.gethostbyname(ip_address.split(':')[0])
+                )
+                host_display = f"{ip_address} (resolved to {resolved_ip})"
+            except:
+                pass  # Keep original if resolution fails
+            
             # Test Mikrotik RouterOS API connection
             api = await connect_mikrotik(ip_address, username, password, api_port)
             
@@ -882,8 +893,10 @@ async def test_device_connection(
                 if system_info:
                     return {
                         "success": True, 
-                        "message": "Koneksi Mikrotik berhasil!",
+                        "message": f"Koneksi Mikrotik berhasil ke {host_display}",
                         "device_info": {
+                            "host": host_display,
+                            "port": str(api_port),
                             "uptime": system_info.get("uptime", "N/A"),
                             "cpu_load": f"{system_info.get('cpu_load', 0)}%",
                             "memory_usage": f"{((system_info.get('total_memory', 0) - system_info.get('free_memory', 0)) / system_info.get('total_memory', 1)) * 100:.1f}%" if system_info.get('total_memory', 0) > 0 else "N/A"
@@ -892,7 +905,7 @@ async def test_device_connection(
                 else:
                     return {"success": False, "message": "Koneksi berhasil tetapi tidak dapat mengambil informasi sistem"}
             else:
-                return {"success": False, "message": "Tidak dapat terhubung ke Mikrotik. Periksa IP, username, password, dan port API"}
+                return {"success": False, "message": f"Tidak dapat terhubung ke Mikrotik di {host_display}. Periksa IP/domain, username, password, dan port API (default: 8728)"}
                 
         except Exception as e:
             return {"success": False, "message": f"Error koneksi Mikrotik: {str(e)}"}
