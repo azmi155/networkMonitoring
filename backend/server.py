@@ -19,6 +19,7 @@ import socket
 import time
 from librouteros import connect
 from librouteros.exceptions import TrapError
+from collections import defaultdict
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
