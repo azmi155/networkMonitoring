@@ -363,6 +363,13 @@ async def get_devices(current_user: str = Depends(get_current_user)):
     async for device in db.devices.find():
         device["id"] = str(device["_id"])
         del device["_id"]
+        
+        # Convert datetime objects to ISO strings for JSON serialization
+        if "created_at" in device and isinstance(device["created_at"], datetime):
+            device["created_at"] = device["created_at"].isoformat()
+        if "last_seen" in device and isinstance(device["last_seen"], datetime):
+            device["last_seen"] = device["last_seen"].isoformat()
+        
         devices.append(device)
     return devices
 
