@@ -54,7 +54,16 @@ function Dashboard() {
   useEffect(() => {
     fetchOverviewData();
     fetchRecentData();
-  }, []);
+    
+    // Auto-refresh every 30 seconds
+    const interval = setInterval(() => {
+      if (autoRefresh) {
+        fetchOverviewData();
+      }
+    }, 30000);
+    
+    return () => clearInterval(interval);
+  }, [autoRefresh]);
 
   const fetchOverviewData = async () => {
     try {
