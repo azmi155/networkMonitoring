@@ -1412,9 +1412,11 @@ async def generate_vouchers(
     validity_period: int = Form(30),
     price: float = Form(0),
     prefix: str = Form("USER"),
+    sync_to_mikrotik: bool = Form(True),
+    device_id: str = Form(None),
     current_user: str = Depends(get_current_user)
 ):
-    """Generate multiple vouchers at once with profile sync to billing packages"""
+    """Generate multiple vouchers at once with profile sync to billing packages and Mikrotik"""
     if quantity > 1000:
         raise HTTPException(status_code=400, detail="Maximum 1000 vouchers per batch")
     
@@ -1440,6 +1442,33 @@ async def generate_vouchers(
     if price == 0:
         price = package.get("monthly_fee", 0)
     
+    # Connect to Mikrotik if sync is enabled
+    mikrotik_api = None
+    mikrotik_device = None
+    synced_count = 0
+    
+    if sync_to_mikrotik:
+        # Get Mikrotik device
+        if device_id:
+            mikrotik_device = await db.devices.find_one({"_id": ObjectId(device_id), "device_type": "mikrotik"})
+        else:
+            # Use first available Mikrotik device
+            mikrotik_device = await db.devices.find_one({"device_type": "mikrotik"})
+        
+        if mikrotik_device and mikrotik_device.get("username") and mikrotik_device.get("password"):
+            mikrotik_api = await connect_mikrotik(
+                mikrotik_device["ip_address"],
+                mikrotik_device["username"],
+                mikrotik_device["password"],
+                mikrotik_device.get("api_port", 8728)
+            )
+            
+            if mikrotik_api:
+                # Create/update hotspot profile in Mikrotik
+                rate_limit = f"{package.get('bandwidth_up', 2)}M/{package.get('bandwidth_down', 10)}M"
+                await create_hotspot_profile_mikrotik(mikrotik_api, profile, rate_limit)
+                logger.info(f"Synced hotspot profile to Mikrotik: {profile}")
+    
     vouchers = []
     for i in range(quantity):
         # Generate unique code and credentials
@@ -1447,13 +1476,25 @@ async def generate_vouchers(
         username = f"{prefix.lower()}{random.randint(10000, 99999)}"
         password = ''.join(random.choices('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', k=8))
         
+        # Convert time_limit to Mikrotik format (e.g., 1h, 1d, 1w)
+        limit_uptime = None
+        if time_limit > 0:
+            if time_limit >= 604800:  # 1 week
+                limit_uptime = f"{time_limit // 604800}w"
+            elif time_limit >= 86400:  # 1 day
+                limit_uptime = f"{time_limit // 86400}d"
+            elif time_limit >= 3600:  # 1 hour
+                limit_uptime = f"{time_limit // 3600}h"
+            else:
+                limit_uptime = f"{time_limit // 60}m"
+        
         voucher_dict = {
             "id": str(uuid.uuid4()),
             "code": voucher_code,
             "username": username,
             "password": password,
             "profile": profile,
-            "package_id": str(package["_id"]),  # Link to billing package
+            "package_id": str(package["_id"]),
             "time_limit": time_limit,
             "data_limit": data_limit,
             "validity_period": validity_period,
@@ -1461,23 +1502,49 @@ async def generate_vouchers(
             "bandwidth_up": package.get("bandwidth_up", 0),
             "bandwidth_down": package.get("bandwidth_down", 0),
             "status": "active",
+            "synced_to_mikrotik": False,
+            "mikrotik_device_id": str(mikrotik_device["_id"]) if mikrotik_device else None,
             "created_at": datetime.utcnow(),
             "expires_at": datetime.utcnow() + timedelta(days=validity_period)
         }
+        
+        # Create user in Mikrotik
+        if mikrotik_api:
+            comment = f"Generated: {datetime.utcnow().strftime('%Y-%m-%d')} | Code: {voucher_code}"
+            success = await create_hotspot_user_mikrotik(
+                mikrotik_api, 
+                username, 
+                password, 
+                profile,
+                limit_uptime,
+                comment
+            )
+            if success:
+                voucher_dict["synced_to_mikrotik"] = True
+                synced_count += 1
         
         await db.vouchers.insert_one(voucher_dict)
         voucher_dict["id"] = voucher_dict["_id"] = str(voucher_dict.get("_id", ""))
         vouchers.append(voucher_dict)
     
+    # Close Mikrotik connection
+    if mikrotik_api:
+        try:
+            mikrotik_api.close()
+        except:
+            pass
+    
     # Send Telegram notification
+    sync_info = f"\n✅ Synced to Mikrotik: {synced_count}/{quantity}" if sync_to_mikrotik else ""
     await send_telegram_notification(
-        f"🎫 {quantity} voucher berhasil digenerate\nProfile: {profile}\nPrice: Rp {price:,.0f}"
+        f"🎫 {quantity} voucher berhasil digenerate\nProfile: {profile}\nPrice: Rp {price:,.0f}{sync_info}"
     )
     
     return {
         "message": f"Successfully generated {quantity} vouchers",
-        "vouchers": vouchers[:10],  # Return first 10 for preview
+        "vouchers": vouchers[:10],
         "total_generated": quantity,
+        "synced_to_mikrotik": synced_count,
         "profile": profile,
         "package_info": {
             "name": package.get("name"),
