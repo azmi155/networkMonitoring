@@ -179,12 +179,17 @@ function VoucherManagement() {
 
       const response = await axios.post('/api/vouchers/generate', formData);
       
-      toast.success(`${response.data.total_generated} voucher berhasil digenerate!`);
+      const syncInfo = response.data.synced_to_mikrotik 
+        ? ` (${response.data.synced_to_mikrotik} synced to Mikrotik)` 
+        : '';
+      
+      toast.success(`${response.data.total_generated} voucher berhasil digenerate!${syncInfo}`);
       setShowGenerateModal(false);
       resetGenerateForm();
       fetchVouchers();
     } catch (error) {
-      toast.error('Gagal generate voucher');
+      const errorMsg = error.response?.data?.detail || 'Gagal generate voucher';
+      toast.error(errorMsg);
     }
   };
 
