@@ -1086,9 +1086,31 @@ async def generate_vouchers(
     prefix: str = Form("USER"),
     current_user: str = Depends(get_current_user)
 ):
-    """Generate multiple vouchers at once"""
+    """Generate multiple vouchers at once with profile sync to billing packages"""
     if quantity > 1000:
         raise HTTPException(status_code=400, detail="Maximum 1000 vouchers per batch")
+    
+    # Verify profile exists in billing packages
+    package = await db.billing_packages.find_one({"name": profile, "service_type": "hotspot"})
+    if not package:
+        raise HTTPException(
+            status_code=400, 
+            detail=f"Profile '{profile}' tidak ditemukan di paket billing hotspot. Silakan buat paket terlebih dahulu."
+        )
+    
+    # Use package data if not provided
+    if time_limit == 0 and data_limit == 0:
+        # Set default based on package bandwidth
+        bandwidth_down = package.get("bandwidth_down", 10)
+        if bandwidth_down <= 10:
+            time_limit = 3600  # 1 hour for low bandwidth
+        elif bandwidth_down <= 20:
+            time_limit = 86400  # 1 day for medium
+        else:
+            time_limit = 604800  # 1 week for high bandwidth
+    
+    if price == 0:
+        price = package.get("monthly_fee", 0)
     
     vouchers = []
     for i in range(quantity):
@@ -1103,10 +1125,13 @@ async def generate_vouchers(
             "username": username,
             "password": password,
             "profile": profile,
+            "package_id": str(package["_id"]),  # Link to billing package
             "time_limit": time_limit,
             "data_limit": data_limit,
             "validity_period": validity_period,
             "price": price,
+            "bandwidth_up": package.get("bandwidth_up", 0),
+            "bandwidth_down": package.get("bandwidth_down", 0),
             "status": "active",
             "created_at": datetime.utcnow(),
             "expires_at": datetime.utcnow() + timedelta(days=validity_period)
@@ -1116,10 +1141,20 @@ async def generate_vouchers(
         voucher_dict["id"] = voucher_dict["_id"] = str(voucher_dict.get("_id", ""))
         vouchers.append(voucher_dict)
     
+    # Send Telegram notification
+    await send_telegram_notification(
+        f"🎫 {quantity} voucher berhasil digenerate\nProfile: {profile}\nPrice: Rp {price:,.0f}"
+    )
+    
     return {
         "message": f"Successfully generated {quantity} vouchers",
         "vouchers": vouchers[:10],  # Return first 10 for preview
-        "total_generated": quantity
+        "total_generated": quantity,
+        "profile": profile,
+        "package_info": {
+            "name": package.get("name"),
+            "bandwidth": f"{package.get('bandwidth_up', 0)}/{package.get('bandwidth_down', 0)} Mbps"
+        }
     }
 
 # Background Tasks
