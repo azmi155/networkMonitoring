@@ -1270,8 +1270,13 @@ async def delete_mikrotik_hotspot_user(
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/mikrotik/{device_id}/pppoe/secrets")
-async def get_mikrotik_pppoe_secrets(device_id: str, current_user: str = Depends(get_current_user)):
-    """Get all PPPoE secrets from Mikrotik device"""
+async def get_mikrotik_pppoe_secrets(
+    device_id: str,
+    limit: int = 100,
+    offset: int = 0,
+    current_user: str = Depends(get_current_user)
+):
+    """Get PPPoE secrets from Mikrotik device with pagination"""
     try:
         device = await db.devices.find_one({"_id": ObjectId(device_id), "device_type": "mikrotik"})
         if not device:
@@ -1287,13 +1292,22 @@ async def get_mikrotik_pppoe_secrets(device_id: str, current_user: str = Depends
         if not api:
             raise HTTPException(status_code=500, detail="Failed to connect to Mikrotik")
         
-        secrets = await asyncio.get_event_loop().run_in_executor(
-            None,
-            lambda: list(api.path('ppp', 'secret'))
+        # Get secrets with timeout
+        secrets = await asyncio.wait_for(
+            asyncio.get_event_loop().run_in_executor(
+                None,
+                lambda: list(api.path('ppp', 'secret'))
+            ),
+            timeout=10.0
         )
         
+        total = len(secrets)
+        
+        # Apply pagination
+        paginated_secrets = secrets[offset:offset + limit]
+        
         secret_list = []
-        for secret in secrets:
+        for secret in paginated_secrets:
             secret_list.append({
                 "id": secret.get(".id"),
                 "name": secret.get("name"),
@@ -1311,7 +1325,16 @@ async def get_mikrotik_pppoe_secrets(device_id: str, current_user: str = Depends
         except:
             pass
         
-        return {"secrets": secret_list, "total": len(secret_list)}
+        return {
+            "secrets": secret_list, 
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": offset + limit < total
+        }
+    except asyncio.TimeoutError:
+        logger.error(f"Timeout getting PPPoE secrets from {device_id}")
+        raise HTTPException(status_code=504, detail="Request timeout")
     except Exception as e:
         logger.error(f"Error getting PPPoE secrets: {e}")
         raise HTTPException(status_code=500, detail=str(e))
