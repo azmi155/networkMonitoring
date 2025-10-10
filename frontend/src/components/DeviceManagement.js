@@ -561,6 +561,45 @@ function DeviceManagement() {
                   </div>
                 )}
 
+                {/* Connection Test Result */}
+                {connectionTestResult && (
+                  <div className={`p-4 rounded-lg border ${
+                    connectionTestResult.success 
+                      ? 'bg-green-50 border-green-200' 
+                      : 'bg-red-50 border-red-200'
+                  }`}>
+                    <div className="flex items-center space-x-2 mb-2">
+                      {connectionTestResult.success ? (
+                        <CheckCircle className="h-5 w-5 text-green-600" />
+                      ) : (
+                        <AlertTriangle className="h-5 w-5 text-red-600" />
+                      )}
+                      <span className={`font-medium ${
+                        connectionTestResult.success ? 'text-green-800' : 'text-red-800'
+                      }`}>
+                        {connectionTestResult.success ? 'Connection Successful' : 'Connection Failed'}
+                      </span>
+                    </div>
+                    
+                    <p className={`text-sm ${
+                      connectionTestResult.success ? 'text-green-700' : 'text-red-700'
+                    }`}>
+                      {connectionTestResult.message}
+                    </p>
+                    
+                    {connectionTestResult.success && connectionTestResult.device_info && (
+                      <div className="mt-3 space-y-1">
+                        {Object.entries(connectionTestResult.device_info).map(([key, value]) => (
+                          <div key={key} className="flex justify-between text-xs">
+                            <span className="text-green-600 capitalize">{key.replace('_', ' ')}:</span>
+                            <span className="text-green-800 font-medium">{value}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     Lokasi
