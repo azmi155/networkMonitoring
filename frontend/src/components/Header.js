@@ -14,6 +14,16 @@ import {
 function Header({ user, onLogout, onToggleSidebar }) {
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [notifications] = useState(3); // Mock notification count
+  const [currentTime, setCurrentTime] = useState(new Date());
+
+  // Update time every second
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setCurrentTime(new Date());
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, []);
 
   return (
     <header className="bg-white shadow-sm border-b border-gray-200 px-6 py-4">
