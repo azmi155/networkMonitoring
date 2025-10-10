@@ -402,14 +402,21 @@ async def delete_device(device_id: str, current_user: str = Depends(get_current_
 # Device Status and Monitoring
 @app.get("/api/devices/{device_id}/status")
 async def get_device_status(device_id: str, current_user: str = Depends(get_current_user)):
-    device = await db.devices.find_one({"_id": ObjectId(device_id)})
+    try:
+        device = await db.devices.find_one({"_id": ObjectId(device_id)})
+    except Exception as e:
+        logger.error(f"Invalid device_id format: {device_id}, error: {e}")
+        raise HTTPException(status_code=400, detail="Invalid device ID format")
+    
     if not device:
         raise HTTPException(status_code=404, detail="Device not found")
     
     status = await check_device_status(device)
     
-    # Store status in database
-    await db.device_status.insert_one(status)
+    # Store status in database (create a copy for storage to avoid modifying return data)
+    status_copy = status.copy()
+    status_copy["timestamp"] = datetime.fromisoformat(status["timestamp"])
+    await db.device_status.insert_one(status_copy)
     
     return status
 
