@@ -387,7 +387,12 @@ async def update_device(device_id: str, device: Device, current_user: str = Depe
 
 @app.delete("/api/devices/{device_id}")
 async def delete_device(device_id: str, current_user: str = Depends(get_current_user)):
-    result = await db.devices.delete_one({"_id": ObjectId(device_id)})
+    try:
+        result = await db.devices.delete_one({"_id": ObjectId(device_id)})
+    except Exception as e:
+        logger.error(f"Invalid device_id format for deletion: {device_id}, error: {e}")
+        raise HTTPException(status_code=400, detail="Invalid device ID format")
+    
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Device not found")
     
