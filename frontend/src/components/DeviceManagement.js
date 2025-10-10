@@ -12,7 +12,9 @@ import {
   Activity,
   Eye,
   RefreshCw,
-  MapPin
+  MapPin,
+  CheckCircle,
+  AlertTriangle
 } from 'lucide-react';
 
 function DeviceManagement() {
