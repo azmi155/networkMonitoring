@@ -200,6 +200,24 @@ def parse_host_port(address: str, default_port: int = 8728):
             return address, default_port
     return address, default_port
 
+async def resolve_hostname_with_retry(hostname: str, max_retries: int = 3) -> str:
+    """Resolve hostname to IP with retry logic"""
+    for attempt in range(max_retries):
+        try:
+            resolved_ip = await asyncio.get_event_loop().run_in_executor(
+                None,
+                lambda: socket.gethostbyname(hostname)
+            )
+            return resolved_ip
+        except socket.gaierror as e:
+            if attempt < max_retries - 1:
+                logger.warning(f"DNS resolution attempt {attempt + 1} failed for {hostname}, retrying... ({e})")
+                await asyncio.sleep(1)  # Wait 1 second before retry
+            else:
+                logger.error(f"DNS resolution failed for {hostname} after {max_retries} attempts: {e}")
+                raise
+    return hostname  # Fallback to original if all retries fail
+
 async def connect_mikrotik(ip_address: str, username: str, password: str, port: int = 8728):
     """Connect to Mikrotik device using RouterOS API - supports both IP addresses and domain names
     
@@ -214,21 +232,30 @@ async def connect_mikrotik(ip_address: str, username: str, password: str, port: 
         host, parsed_port = parse_host_port(ip_address, port)
         actual_port = parsed_port if ':' in ip_address else port
         
-        # Try to resolve the hostname/domain to IP if needed
+        # Determine if host is IP or domain
+        is_ip = False
         try:
-            # Test DNS resolution first
-            resolved_ip = await asyncio.get_event_loop().run_in_executor(
-                None,
-                lambda: socket.gethostbyname(host)
-            )
-            logger.info(f"Resolved {host} to {resolved_ip}")
-            host_to_connect = resolved_ip
-        except socket.gaierror as dns_error:
-            logger.warning(f"DNS resolution failed for {host}, trying direct connection: {dns_error}")
-            # If DNS fails, try direct connection (might be IP already)
+            socket.inet_aton(host)  # Check if valid IP
+            is_ip = True
             host_to_connect = host
+            logger.info(f"Using IP address directly: {host}")
+        except socket.error:
+            # Not an IP, need DNS resolution
+            is_ip = False
+        
+        # Try to resolve the hostname/domain to IP if needed
+        if not is_ip:
+            try:
+                resolved_ip = await resolve_hostname_with_retry(host, max_retries=3)
+                logger.info(f"Resolved {host} to {resolved_ip}")
+                host_to_connect = resolved_ip
+            except socket.gaierror as dns_error:
+                logger.error(f"DNS resolution failed for {host}: {dns_error}")
+                logger.info(f"Attempting direct connection with hostname: {host}")
+                host_to_connect = host  # Try with hostname anyway
         
         # Run connection in thread to avoid blocking
+        logger.info(f"Attempting connection to {host_to_connect}:{actual_port}")
         api = await asyncio.get_event_loop().run_in_executor(
             None, 
             lambda: connect(
@@ -239,16 +266,16 @@ async def connect_mikrotik(ip_address: str, username: str, password: str, port: 
                 timeout=15  # Increased timeout for domain connections
             )
         )
-        logger.info(f"Successfully connected to Mikrotik at {host_to_connect}:{actual_port}")
+        logger.info(f"✓ Successfully connected to Mikrotik at {host_to_connect}:{actual_port}")
         return api
     except socket.timeout as e:
-        logger.error(f"Connection timeout to Mikrotik {ip_address}:{actual_port} - {e}")
+        logger.error(f"✗ Connection timeout to Mikrotik {ip_address}:{actual_port} - {e}")
         return None
     except ConnectionRefusedError as e:
-        logger.error(f"Connection refused by Mikrotik {ip_address}:{actual_port} - Check if RouterOS API service is enabled and port is correct")
+        logger.error(f"✗ Connection refused by Mikrotik {ip_address}:{actual_port} - Check if RouterOS API service is enabled and port is correct")
         return None
     except Exception as e:
-        logger.error(f"Failed to connect to Mikrotik {ip_address}:{actual_port} - {type(e).__name__}: {e}")
+        logger.error(f"✗ Failed to connect to Mikrotik {ip_address}:{actual_port} - {type(e).__name__}: {e}")
         return None
 
 async def get_mikrotik_system_info(api):
