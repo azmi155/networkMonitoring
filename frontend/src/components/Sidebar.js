@@ -76,6 +76,12 @@ function Sidebar({ isOpen }) {
       icon: UserCog,
       label: 'User Management',
       color: 'text-red-600'
+    },
+    {
+      path: '/mikrotik-config',
+      icon: Router,
+      label: 'Mikrotik Config',
+      color: 'text-purple-600'
     }
   ];
 
