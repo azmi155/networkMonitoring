@@ -1246,6 +1246,100 @@ async def delete_mikrotik_hotspot_user(
         logger.error(f"Error deleting hotspot user: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.get("/api/mikrotik/{device_id}/pppoe/secrets")
+async def get_mikrotik_pppoe_secrets(device_id: str, current_user: str = Depends(get_current_user)):
+    """Get all PPPoE secrets from Mikrotik device"""
+    try:
+        device = await db.devices.find_one({"_id": ObjectId(device_id), "device_type": "mikrotik"})
+        if not device:
+            raise HTTPException(status_code=404, detail="Device not found")
+        
+        api = await connect_mikrotik(
+            device["ip_address"],
+            device["username"],
+            device["password"],
+            device.get("api_port", 8728)
+        )
+        
+        if not api:
+            raise HTTPException(status_code=500, detail="Failed to connect to Mikrotik")
+        
+        secrets = await asyncio.get_event_loop().run_in_executor(
+            None,
+            lambda: list(api.path('ppp', 'secret'))
+        )
+        
+        secret_list = []
+        for secret in secrets:
+            secret_list.append({
+                "id": secret.get(".id"),
+                "name": secret.get("name"),
+                "password": secret.get("password", ""),
+                "service": secret.get("service", "any"),
+                "profile": secret.get("profile", "default"),
+                "local_address": secret.get("local-address", ""),
+                "remote_address": secret.get("remote-address", ""),
+                "comment": secret.get("comment", ""),
+                "disabled": secret.get("disabled", "false") == "true"
+            })
+        
+        try:
+            api.close()
+        except:
+            pass
+        
+        return {"secrets": secret_list, "total": len(secret_list)}
+    except Exception as e:
+        logger.error(f"Error getting PPPoE secrets: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/mikrotik/{device_id}/pppoe/active")
+async def get_mikrotik_pppoe_active(device_id: str, current_user: str = Depends(get_current_user)):
+    """Get active PPPoE sessions from Mikrotik device"""
+    try:
+        device = await db.devices.find_one({"_id": ObjectId(device_id), "device_type": "mikrotik"})
+        if not device:
+            raise HTTPException(status_code=404, detail="Device not found")
+        
+        api = await connect_mikrotik(
+            device["ip_address"],
+            device["username"],
+            device["password"],
+            device.get("api_port", 8728)
+        )
+        
+        if not api:
+            raise HTTPException(status_code=500, detail="Failed to connect to Mikrotik")
+        
+        active_sessions = await asyncio.get_event_loop().run_in_executor(
+            None,
+            lambda: list(api.path('ppp', 'active'))
+        )
+        
+        session_list = []
+        for session in active_sessions:
+            session_list.append({
+                "id": session.get(".id"),
+                "name": session.get("name"),
+                "service": session.get("service", ""),
+                "address": session.get("address", ""),
+                "uptime": session.get("uptime", ""),
+                "encoding": session.get("encoding", ""),
+                "caller_id": session.get("caller-id", ""),
+                "bytes_in": int(session.get("bytes-in", 0)) if session.get("bytes-in") else 0,
+                "bytes_out": int(session.get("bytes-out", 0)) if session.get("bytes-out") else 0
+            })
+        
+        try:
+            api.close()
+        except:
+            pass
+        
+        return {"sessions": session_list, "total": len(session_list)}
+    except Exception as e:
+        logger.error(f"Error getting PPPoE active sessions: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
 # Client Management and Billing
 @app.get("/api/clients")
 async def get_clients(current_user: str = Depends(get_current_user)):
