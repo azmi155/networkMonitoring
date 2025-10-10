@@ -343,6 +343,9 @@ async def login(username: str = Form(...), password: str = Form(...)):
     if not user or not bcrypt.checkpw(password.encode('utf-8'), user["password_hash"].encode('utf-8')):
         raise HTTPException(status_code=401, detail="Invalid credentials")
     
+    if not user.get("is_active", True):
+        raise HTTPException(status_code=403, detail="Account is inactive")
+    
     access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     access_token = jwt.encode(
         {"sub": user["username"], "exp": datetime.utcnow() + access_token_expires},
@@ -355,6 +358,69 @@ async def login(username: str = Form(...), password: str = Form(...)):
         "email": user["email"],
         "role": user["role"]
     }}
+
+@app.post("/api/auth/register")
+async def register(
+    username: str = Form(...),
+    email: str = Form(...),
+    password: str = Form(...),
+    full_name: str = Form(None)
+):
+    # Check if username already exists
+    existing_user = await db.users.find_one({"username": username})
+    if existing_user:
+        raise HTTPException(status_code=400, detail="Username already exists")
+    
+    # Check if email already exists
+    existing_email = await db.users.find_one({"email": email})
+    if existing_email:
+        raise HTTPException(status_code=400, detail="Email already exists")
+    
+    # Validate password length
+    if len(password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
+    
+    # Hash password
+    password_hash = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+    
+    # Create new user
+    user_data = {
+        "username": username,
+        "email": email,
+        "password_hash": password_hash,
+        "full_name": full_name,
+        "role": "operator",  # Default role for new registrations
+        "is_active": True,
+        "created_at": datetime.utcnow()
+    }
+    
+    result = await db.users.insert_one(user_data)
+    
+    # Send Telegram notification
+    await send_telegram_notification(f"🆕 New user registered: {username} ({email})")
+    
+    return {
+        "message": "Registration successful",
+        "username": username,
+        "email": email
+    }
+
+@app.get("/api/health")
+async def health_check():
+    """Health check endpoint to test backend connectivity"""
+    try:
+        # Test database connection
+        await db.command('ping')
+        db_status = "connected"
+    except Exception as e:
+        db_status = f"error: {str(e)}"
+    
+    return {
+        "status": "online",
+        "timestamp": datetime.utcnow().isoformat(),
+        "database": db_status,
+        "version": "1.0.0"
+    }
 
 # Device Management
 @app.get("/api/devices")
