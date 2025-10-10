@@ -121,6 +121,7 @@ function App() {
                   <Route path="/maintenance" element={<MaintenanceManagement />} />
                   <Route path="/tools" element={<NetworkTools />} />
                   <Route path="/settings" element={<Settings />} />
+                  <Route path="/users" element={<UserManagement />} />
                   <Route path="*" element={<Navigate to="/" />} />
                 </Routes>
               </main>
