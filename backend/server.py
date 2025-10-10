@@ -267,7 +267,7 @@ async def check_device_status(device: Dict):
     """Check device status via RouterOS API for Mikrotik or SNMP for OLT"""
     status_data = {
         "device_id": str(device["_id"]),
-        "timestamp": datetime.utcnow(),
+        "timestamp": datetime.utcnow().isoformat(),
         "is_online": False
     }
     
