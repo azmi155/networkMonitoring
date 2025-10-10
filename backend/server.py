@@ -206,13 +206,26 @@ def parse_host_port(address: str, default_port: int = 8728):
     return address, default_port
 
 async def resolve_hostname_with_retry(hostname: str, max_retries: int = 3) -> str:
-    """Resolve hostname to IP with retry logic"""
+    """Resolve hostname to IP with retry logic and caching"""
+    # Check cache first
+    if hostname in dns_cache:
+        cached_ip, cached_time = dns_cache[hostname]
+        if time.time() - cached_time < dns_cache_ttl:
+            logger.debug(f"Using cached DNS for {hostname}: {cached_ip}")
+            return cached_ip
+        else:
+            logger.debug(f"DNS cache expired for {hostname}")
+    
+    # Perform DNS lookup with retries
     for attempt in range(max_retries):
         try:
             resolved_ip = await asyncio.get_event_loop().run_in_executor(
                 None,
                 lambda: socket.gethostbyname(hostname)
             )
+            # Cache the result
+            dns_cache[hostname] = (resolved_ip, time.time())
+            logger.info(f"DNS resolved and cached: {hostname} -> {resolved_ip}")
             return resolved_ip
         except socket.gaierror as e:
             if attempt < max_retries - 1:
@@ -220,6 +233,11 @@ async def resolve_hostname_with_retry(hostname: str, max_retries: int = 3) -> st
                 await asyncio.sleep(1)  # Wait 1 second before retry
             else:
                 logger.error(f"DNS resolution failed for {hostname} after {max_retries} attempts: {e}")
+                # Check if we have old cached data as fallback
+                if hostname in dns_cache:
+                    cached_ip, _ = dns_cache[hostname]
+                    logger.warning(f"Using stale DNS cache for {hostname}: {cached_ip}")
+                    return cached_ip
                 raise
     return hostname  # Fallback to original if all retries fail
 
