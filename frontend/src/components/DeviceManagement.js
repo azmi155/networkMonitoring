@@ -141,6 +141,53 @@ function DeviceManagement() {
       description: '',
       coordinates: { lat: '', lng: '' }
     });
+    setConnectionTestResult(null);
+  };
+
+  const handleTestConnection = async () => {
+    if (!formData.ip_address) {
+      toast.error('Masukkan IP Address terlebih dahulu');
+      return;
+    }
+
+    if (formData.device_type === 'mikrotik' && (!formData.username || !formData.password)) {
+      toast.error('Username dan password diperlukan untuk test koneksi Mikrotik');
+      return;
+    }
+
+    setTestingConnection(true);
+    setConnectionTestResult(null);
+
+    try {
+      const testData = new FormData();
+      testData.append('device_type', formData.device_type);
+      testData.append('ip_address', formData.ip_address);
+      
+      if (formData.device_type === 'mikrotik') {
+        testData.append('username', formData.username);
+        testData.append('password', formData.password);
+        testData.append('api_port', formData.api_port.toString());
+      } else {
+        testData.append('snmp_community', formData.snmp_community);
+        testData.append('snmp_port', formData.snmp_port.toString());
+      }
+
+      const response = await axios.post('/api/devices/test-connection', testData);
+      
+      setConnectionTestResult(response.data);
+      
+      if (response.data.success) {
+        toast.success('Test koneksi berhasil!');
+      } else {
+        toast.error('Test koneksi gagal: ' + response.data.message);
+      }
+    } catch (error) {
+      const errorMsg = error.response?.data?.message || 'Error saat test koneksi';
+      toast.error(errorMsg);
+      setConnectionTestResult({ success: false, message: errorMsg });
+    } finally {
+      setTestingConnection(false);
+    }
   };
 
   const getDeviceIcon = (deviceType) => {
