@@ -109,12 +109,36 @@ function MikrotikConfig() {
     }
   };
 
-  const fetchHotspotUsers = async () => {
+  const fetchHotspotUsers = async (loadMore = false) => {
     try {
-      const response = await axios.get(`/api/mikrotik/${selectedDevice.id}/hotspot/users`);
-      setHotspotUsers(response.data.users || []);
+      const offset = loadMore ? pagination.hotspotUsers.offset + pagination.hotspotUsers.limit : 0;
+      const response = await axios.get(`/api/mikrotik/${selectedDevice.id}/hotspot/users`, {
+        params: {
+          limit: pagination.hotspotUsers.limit,
+          offset: offset
+        }
+      });
+      
+      if (loadMore) {
+        setHotspotUsers(prev => [...prev, ...(response.data.users || [])]);
+      } else {
+        setHotspotUsers(response.data.users || []);
+      }
+      
+      setPagination(prev => ({
+        ...prev,
+        hotspotUsers: {
+          ...prev.hotspotUsers,
+          offset: offset,
+          total: response.data.total || 0,
+          hasMore: response.data.has_more || false
+        }
+      }));
     } catch (error) {
-      toast.error('Gagal mengambil data hotspot users');
+      const errorMsg = error.response?.status === 504 
+        ? 'Request timeout - Mikrotik lambat merespon' 
+        : 'Gagal mengambil data hotspot users';
+      toast.error(errorMsg);
     }
   };
 
