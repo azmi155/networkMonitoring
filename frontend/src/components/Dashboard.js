@@ -154,11 +154,17 @@ function Dashboard() {
           data-testid="total-clients-card"
         />
         <StatCard
-          title="Client Aktif"
-          value={overview.active_clients}
+          title="Client Aktif (Real-time)"
+          value={overview.realtime_active_clients || 0}
           icon={Activity}
           color="bg-orange-500"
-          subtitle={`${overview.total_clients - overview.active_clients} tidak aktif`}
+          subtitle={
+            <div className="text-xs mt-1">
+              <span className="text-green-600">🔥 Hotspot: {overview.hotspot_active || 0}</span>
+              <span className="mx-2">|</span>
+              <span className="text-blue-600">🌐 PPPoE: {overview.pppoe_active || 0}</span>
+            </div>
+          }
           data-testid="active-clients-card"
         />
       </div>
