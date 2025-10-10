@@ -1075,6 +1075,177 @@ async def get_network_topology(current_user: str = Depends(get_current_user)):
     
     return {"devices": devices, "connections": []}  # Connections can be auto-discovered later
 
+# Mikrotik Configuration Management
+@app.get("/api/mikrotik/{device_id}/hotspot/users")
+async def get_mikrotik_hotspot_users(device_id: str, current_user: str = Depends(get_current_user)):
+    """Get all hotspot users from Mikrotik device"""
+    try:
+        device = await db.devices.find_one({"_id": ObjectId(device_id), "device_type": "mikrotik"})
+        if not device:
+            raise HTTPException(status_code=404, detail="Device not found")
+        
+        api = await connect_mikrotik(
+            device["ip_address"],
+            device["username"],
+            device["password"],
+            device.get("api_port", 8728)
+        )
+        
+        if not api:
+            raise HTTPException(status_code=500, detail="Failed to connect to Mikrotik")
+        
+        users = await asyncio.get_event_loop().run_in_executor(
+            None,
+            lambda: list(api.path('ip', 'hotspot', 'user'))
+        )
+        
+        user_list = []
+        for user in users:
+            user_list.append({
+                "id": user.get(".id"),
+                "name": user.get("name"),
+                "password": user.get("password", ""),
+                "profile": user.get("profile", "default"),
+                "limit_uptime": user.get("limit-uptime", ""),
+                "limit_bytes_in": user.get("limit-bytes-in", ""),
+                "limit_bytes_out": user.get("limit-bytes-out", ""),
+                "comment": user.get("comment", ""),
+                "disabled": user.get("disabled", "false") == "true"
+            })
+        
+        try:
+            api.close()
+        except:
+            pass
+        
+        return {"users": user_list, "total": len(user_list)}
+    except Exception as e:
+        logger.error(f"Error getting hotspot users: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/mikrotik/{device_id}/hotspot/profiles")
+async def get_mikrotik_hotspot_profiles(device_id: str, current_user: str = Depends(get_current_user)):
+    """Get all hotspot profiles from Mikrotik device"""
+    try:
+        device = await db.devices.find_one({"_id": ObjectId(device_id), "device_type": "mikrotik"})
+        if not device:
+            raise HTTPException(status_code=404, detail="Device not found")
+        
+        api = await connect_mikrotik(
+            device["ip_address"],
+            device["username"],
+            device["password"],
+            device.get("api_port", 8728)
+        )
+        
+        if not api:
+            raise HTTPException(status_code=500, detail="Failed to connect to Mikrotik")
+        
+        profiles = await asyncio.get_event_loop().run_in_executor(
+            None,
+            lambda: list(api.path('ip', 'hotspot', 'user', 'profile'))
+        )
+        
+        profile_list = []
+        for profile in profiles:
+            profile_list.append({
+                "id": profile.get(".id"),
+                "name": profile.get("name"),
+                "rate_limit": profile.get("rate-limit", ""),
+                "shared_users": profile.get("shared-users", "1"),
+                "idle_timeout": profile.get("idle-timeout", "none"),
+                "keepalive_timeout": profile.get("keepalive-timeout", "2m"),
+                "status_autorefresh": profile.get("status-autorefresh", "1m")
+            })
+        
+        try:
+            api.close()
+        except:
+            pass
+        
+        return {"profiles": profile_list, "total": len(profile_list)}
+    except Exception as e:
+        logger.error(f"Error getting hotspot profiles: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/mikrotik/{device_id}/hotspot/users")
+async def create_mikrotik_hotspot_user(
+    device_id: str,
+    username: str = Form(...),
+    password: str = Form(...),
+    profile: str = Form("default"),
+    limit_uptime: str = Form(None),
+    comment: str = Form(None),
+    current_user: str = Depends(get_current_user)
+):
+    """Create hotspot user in Mikrotik"""
+    try:
+        device = await db.devices.find_one({"_id": ObjectId(device_id), "device_type": "mikrotik"})
+        if not device:
+            raise HTTPException(status_code=404, detail="Device not found")
+        
+        api = await connect_mikrotik(
+            device["ip_address"],
+            device["username"],
+            device["password"],
+            device.get("api_port", 8728)
+        )
+        
+        if not api:
+            raise HTTPException(status_code=500, detail="Failed to connect to Mikrotik")
+        
+        success = await create_hotspot_user_mikrotik(api, username, password, profile, limit_uptime, comment)
+        
+        try:
+            api.close()
+        except:
+            pass
+        
+        if success:
+            return {"message": "Hotspot user created successfully", "username": username}
+        else:
+            raise HTTPException(status_code=500, detail="Failed to create hotspot user")
+    except Exception as e:
+        logger.error(f"Error creating hotspot user: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.delete("/api/mikrotik/{device_id}/hotspot/users/{username}")
+async def delete_mikrotik_hotspot_user(
+    device_id: str,
+    username: str,
+    current_user: str = Depends(get_current_user)
+):
+    """Delete hotspot user from Mikrotik"""
+    try:
+        device = await db.devices.find_one({"_id": ObjectId(device_id), "device_type": "mikrotik"})
+        if not device:
+            raise HTTPException(status_code=404, detail="Device not found")
+        
+        api = await connect_mikrotik(
+            device["ip_address"],
+            device["username"],
+            device["password"],
+            device.get("api_port", 8728)
+        )
+        
+        if not api:
+            raise HTTPException(status_code=500, detail="Failed to connect to Mikrotik")
+        
+        success = await delete_hotspot_user_mikrotik(api, username)
+        
+        try:
+            api.close()
+        except:
+            pass
+        
+        if success:
+            return {"message": "Hotspot user deleted successfully"}
+        else:
+            raise HTTPException(status_code=404, detail="User not found")
+    except Exception as e:
+        logger.error(f"Error deleting hotspot user: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
 # Client Management and Billing
 @app.get("/api/clients")
 async def get_clients(current_user: str = Depends(get_current_user)):
