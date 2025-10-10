@@ -70,6 +70,12 @@ function Sidebar({ isOpen }) {
       icon: Settings,
       label: 'Settings',
       color: 'text-gray-600'
+    },
+    {
+      path: '/users',
+      icon: UserCog,
+      label: 'User Management',
+      color: 'text-red-600'
     }
   ];
 
