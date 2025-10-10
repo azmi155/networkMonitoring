@@ -387,7 +387,16 @@ async def update_device(device_id: str, device: Device, current_user: str = Depe
 
 @app.delete("/api/devices/{device_id}")
 async def delete_device(device_id: str, current_user: str = Depends(get_current_user)):
-    await db.devices.delete_one({"_id": ObjectId(device_id)})
+    result = await db.devices.delete_one({"_id": ObjectId(device_id)})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Device not found")
+    
+    # Also delete related device status entries
+    await db.device_status.delete_many({"device_id": device_id})
+    
+    # Send Telegram notification
+    await send_telegram_notification(f"🗑️ Device deleted by {current_user}")
+    
     return {"message": "Device deleted successfully"}
 
 # Device Status and Monitoring
