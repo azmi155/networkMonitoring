@@ -24,6 +24,18 @@ function MikrotikConfig() {
   // PPPoE State
   const [pppoeSecrets, setPppoeSecrets] = useState([]);
   const [pppoeActive, setPppoeActive] = useState([]);
+  
+  // Pagination State
+  const [pagination, setPagination] = useState({
+    hotspotUsers: { limit: 50, offset: 0, total: 0, hasMore: false },
+    pppoeSecrets: { limit: 50, offset: 0, total: 0, hasMore: false }
+  });
+  
+  // Cache untuk prevent multiple fetches
+  const [dataCache, setDataCache] = useState({
+    lastFetch: {},
+    cacheDuration: 30000 // 30 seconds
+  });
 
   useEffect(() => {
     fetchDevices();
