@@ -362,6 +362,13 @@ function MikrotikConfig() {
 
           {/* Users Table */}
           <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+            {loading && hotspotUsers.length === 0 ? (
+              <div className="p-12 text-center">
+                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
+                <p className="text-gray-500">Memuat data hotspot users...</p>
+              </div>
+            ) : (
+              <>
             <div className="overflow-x-auto">
               <table className="min-w-full divide-y divide-gray-200">
                 <thead className="bg-gray-50">
