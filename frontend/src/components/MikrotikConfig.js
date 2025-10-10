@@ -605,11 +605,33 @@ function MikrotikConfig() {
               </table>
             </div>
 
-            {pppoeSecrets.length === 0 && (
+            {pppoeSecrets.length === 0 && !loading && (
               <div className="text-center py-12">
                 <Network className="h-12 w-12 text-gray-400 mx-auto mb-4" />
                 <p className="text-gray-500 text-lg">Tidak ada PPPoE secret</p>
               </div>
+            )}
+          </div>
+          
+          {/* Load More Button */}
+          {pagination.pppoeSecrets.hasMore && (
+            <div className="p-4 text-center border-t border-gray-200">
+              <button
+                onClick={() => fetchPPPoESecrets(true)}
+                disabled={loading}
+                className="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
+              >
+                {loading ? 'Loading...' : `Load More (${pppoeSecrets.length} of ${pagination.pppoeSecrets.total})`}
+              </button>
+            </div>
+          )}
+          
+          {pppoeSecrets.length > 0 && (
+            <div className="p-3 bg-gray-50 text-sm text-gray-600 text-center">
+              Showing {pppoeSecrets.length} of {pagination.pppoeSecrets.total} secrets
+            </div>
+          )}
+          </>
             )}
           </div>
         </div>
