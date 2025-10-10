@@ -14,6 +14,7 @@ import MaintenanceManagement from './components/MaintenanceManagement';
 import NetworkTools from './components/NetworkTools';
 import Settings from './components/Settings';
 import VoucherManagement from './components/VoucherManagement';
+import UserManagement from './components/UserManagement';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 
