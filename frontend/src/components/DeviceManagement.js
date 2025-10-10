@@ -45,6 +45,23 @@ function DeviceManagement() {
     fetchDevices();
   }, []);
 
+  // Auto-refresh device status every 30 seconds
+  useEffect(() => {
+    let interval;
+    if (autoRefresh) {
+      interval = setInterval(() => {
+        devices.forEach(device => {
+          fetchDeviceStatus(device.id);
+        });
+        setLastRefresh(new Date());
+      }, 30000); // 30 seconds
+    }
+
+    return () => {
+      if (interval) clearInterval(interval);
+    };
+  }, [devices, autoRefresh]);
+
   const fetchDevices = async () => {
     try {
       const response = await axios.get('/api/devices');
