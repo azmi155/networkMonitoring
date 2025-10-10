@@ -253,19 +253,43 @@ function DeviceManagement() {
         <div>
           <h1 className="text-3xl font-bold text-gray-900">Manajemen Perangkat</h1>
           <p className="text-gray-600 mt-2">Kelola perangkat Mikrotik dan OLT Anda</p>
+          <div className="flex items-center space-x-4 mt-2">
+            <div className="flex items-center space-x-2">
+              <div className={`w-2 h-2 rounded-full ${autoRefresh ? 'bg-green-500 animate-pulse' : 'bg-gray-400'}`}></div>
+              <span className="text-sm text-gray-500">
+                Auto-refresh: {autoRefresh ? 'ON' : 'OFF'}
+              </span>
+            </div>
+            <span className="text-sm text-gray-500">
+              Last update: {lastRefresh.toLocaleTimeString()}
+            </span>
+          </div>
         </div>
-        <button
-          onClick={() => {
-            resetForm();
-            setEditingDevice(null);
-            setShowModal(true);
-          }}
-          className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center space-x-2"
-          data-testid="add-device-button"
-        >
-          <Plus className="h-5 w-5" />
-          <span>Tambah Perangkat</span>
-        </button>
+        <div className="flex space-x-3">
+          <button
+            onClick={() => setAutoRefresh(!autoRefresh)}
+            className={`px-4 py-2 rounded-lg transition-colors flex items-center space-x-2 ${
+              autoRefresh 
+                ? 'bg-green-100 text-green-700 hover:bg-green-200' 
+                : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+            }`}
+          >
+            <Activity className="h-4 w-4" />
+            <span>{autoRefresh ? 'Auto-refresh ON' : 'Auto-refresh OFF'}</span>
+          </button>
+          <button
+            onClick={() => {
+              resetForm();
+              setEditingDevice(null);
+              setShowModal(true);
+            }}
+            className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center space-x-2"
+            data-testid="add-device-button"
+          >
+            <Plus className="h-5 w-5" />
+            <span>Tambah Perangkat</span>
+          </button>
+        </div>
       </div>
 
       {/* Device Grid */}
