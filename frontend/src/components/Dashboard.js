@@ -21,11 +21,15 @@ function Dashboard() {
     online_devices: 0,
     offline_devices: 0,
     total_clients: 0,
-    active_clients: 0
+    active_clients: 0,
+    realtime_active_clients: 0,
+    hotspot_active: 0,
+    pppoe_active: 0
   });
   const [loading, setLoading] = useState(true);
   const [recentDevices, setRecentDevices] = useState([]);
   const [recentClients, setRecentClients] = useState([]);
+  const [autoRefresh, setAutoRefresh] = useState(true);
 
   // Mock data for charts
   const networkTrafficData = [
