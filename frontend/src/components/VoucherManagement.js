@@ -61,9 +61,20 @@ function VoucherManagement() {
   useEffect(() => {
     fetchVouchers();
     fetchPackages();
+    fetchDevices();
     // Auto-create hotspot packages if none exist
     createDefaultPackages();
   }, []);
+  
+  const fetchDevices = async () => {
+    try {
+      const response = await axios.get('/api/devices');
+      const mikrotikDevices = response.data.filter(d => d.device_type === 'mikrotik');
+      setDevices(mikrotikDevices);
+    } catch (error) {
+      console.error('Error fetching devices:', error);
+    }
+  };
 
   const createDefaultPackages = async () => {
     try {
