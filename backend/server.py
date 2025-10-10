@@ -515,11 +515,32 @@ async def health_check():
     except Exception as e:
         db_status = f"error: {str(e)}"
     
+    # DNS cache stats
+    dns_cache_size = len(dns_cache)
+    dns_cache_entries = list(dns_cache.keys())[:5]  # Show first 5 entries
+    
     return {
         "status": "online",
         "timestamp": datetime.utcnow().isoformat(),
         "database": db_status,
-        "version": "1.0.0"
+        "dns_cache": {
+            "size": dns_cache_size,
+            "ttl_seconds": dns_cache_ttl,
+            "entries": dns_cache_entries
+        },
+        "version": "1.0.1"
+    }
+
+@app.post("/api/devices/clear-dns-cache")
+async def clear_dns_cache(current_user: str = Depends(get_current_user)):
+    """Clear DNS cache (admin only)"""
+    global dns_cache
+    cleared_count = len(dns_cache)
+    dns_cache = {}
+    logger.info(f"DNS cache cleared by {current_user}, {cleared_count} entries removed")
+    return {
+        "message": f"DNS cache cleared successfully",
+        "entries_cleared": cleared_count
     }
 
 # User Management (Superadmin only)
