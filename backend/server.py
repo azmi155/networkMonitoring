@@ -58,6 +58,10 @@ TELEGRAM_CHAT_ID = os.environ.get('TELEGRAM_CHAT_ID', '')
 # Security
 security = HTTPBearer()
 
+# DNS Cache to reduce lookup failures
+dns_cache = {}
+dns_cache_ttl = 300  # 5 minutes TTL
+
 # Pydantic Models
 class Device(BaseModel):
     id: Optional[str] = None
