@@ -87,6 +87,24 @@ function MikrotikConfig() {
     }
   };
 
+  const fetchPPPoESecrets = async () => {
+    try {
+      const response = await axios.get(`/api/mikrotik/${selectedDevice.id}/pppoe/secrets`);
+      setPppoeSecrets(response.data.secrets || []);
+    } catch (error) {
+      toast.error('Gagal mengambil data PPPoE secrets');
+    }
+  };
+
+  const fetchPPPoEActive = async () => {
+    try {
+      const response = await axios.get(`/api/mikrotik/${selectedDevice.id}/pppoe/active`);
+      setPppoeActive(response.data.sessions || []);
+    } catch (error) {
+      toast.error('Gagal mengambil data PPPoE active sessions');
+    }
+  };
+
   const handleAddUser = async (e) => {
     e.preventDefault();
     
