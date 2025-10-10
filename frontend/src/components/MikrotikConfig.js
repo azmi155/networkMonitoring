@@ -476,6 +476,8 @@ function MikrotikConfig() {
       )}
 
       {activeTab === 'hotspot-profiles' && (
+
+      {activeTab === 'hotspot-profiles' && (
         <div className="space-y-4">
           <h2 className="text-xl font-semibold text-gray-900">
             Hotspot Profiles ({hotspotProfiles.length})
