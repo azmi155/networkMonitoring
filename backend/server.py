@@ -372,12 +372,16 @@ async def create_device(device: Device, current_user: str = Depends(get_current_
     device_dict["created_at"] = datetime.utcnow()
     
     result = await db.devices.insert_one(device_dict)
-    device_dict["id"] = str(result.inserted_id)
+    
+    # Return with string id and ISO datetime
+    return_dict = device_dict.copy()
+    return_dict["id"] = str(result.inserted_id)
+    return_dict["created_at"] = device_dict["created_at"].isoformat()
     
     # Send Telegram notification
     await send_telegram_notification(f"🆕 New device added: {device.name} ({device.ip_address})")
     
-    return device_dict
+    return return_dict
 
 @app.put("/api/devices/{device_id}")
 async def update_device(device_id: str, device: Device, current_user: str = Depends(get_current_user)):
