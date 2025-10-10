@@ -123,6 +123,7 @@ function App() {
                   <Route path="/tools" element={<NetworkTools />} />
                   <Route path="/settings" element={<Settings />} />
                   <Route path="/users" element={<UserManagement />} />
+                  <Route path="/mikrotik-config" element={<MikrotikConfig />} />
                   <Route path="*" element={<Navigate to="/" />} />
                 </Routes>
               </main>
