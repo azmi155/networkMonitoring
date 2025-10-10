@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Menu, 
   Bell, 
@@ -6,7 +6,9 @@ import {
   LogOut, 
   Settings,
   ChevronDown,
-  Search
+  Search,
+  Clock,
+  Calendar
 } from 'lucide-react';
 
 function Header({ user, onLogout, onToggleSidebar }) {
