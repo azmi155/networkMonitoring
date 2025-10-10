@@ -21,6 +21,8 @@ function DeviceManagement() {
   const [showModal, setShowModal] = useState(false);
   const [editingDevice, setEditingDevice] = useState(null);
   const [deviceStatuses, setDeviceStatuses] = useState({});
+  const [testingConnection, setTestingConnection] = useState(false);
+  const [connectionTestResult, setConnectionTestResult] = useState(null);
   const [formData, setFormData] = useState({
     name: '',
     device_type: 'mikrotik',
