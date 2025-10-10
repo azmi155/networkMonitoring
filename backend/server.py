@@ -530,6 +530,79 @@ async def create_maintenance_log(maintenance: MaintenanceLog, current_user: str 
     
     return maintenance_dict
 
+# Device Connection Testing
+@app.post("/api/devices/test-connection")
+async def test_device_connection(
+    device_type: str = Form(...),
+    ip_address: str = Form(...),
+    username: str = Form(None),
+    password: str = Form(None),
+    api_port: int = Form(8728),
+    snmp_community: str = Form("public"),
+    snmp_port: int = Form(161),
+    current_user: str = Depends(get_current_user)
+):
+    """Test connection to device before adding/updating"""
+    
+    if device_type == "mikrotik":
+        if not username or not password:
+            return {"success": False, "message": "Username dan password diperlukan untuk Mikrotik"}
+        
+        try:
+            # Test Mikrotik RouterOS API connection
+            api = await connect_mikrotik(ip_address, username, password, api_port)
+            
+            if api:
+                # Get basic system info to verify connection
+                system_info = await get_mikrotik_system_info(api)
+                
+                try:
+                    api.close()
+                except:
+                    pass
+                
+                if system_info:
+                    return {
+                        "success": True, 
+                        "message": "Koneksi Mikrotik berhasil!",
+                        "device_info": {
+                            "uptime": system_info.get("uptime", "N/A"),
+                            "cpu_load": f"{system_info.get('cpu_load', 0)}%",
+                            "memory_usage": f"{((system_info.get('total_memory', 0) - system_info.get('free_memory', 0)) / system_info.get('total_memory', 1)) * 100:.1f}%" if system_info.get('total_memory', 0) > 0 else "N/A"
+                        }
+                    }
+                else:
+                    return {"success": False, "message": "Koneksi berhasil tetapi tidak dapat mengambil informasi sistem"}
+            else:
+                return {"success": False, "message": "Tidak dapat terhubung ke Mikrotik. Periksa IP, username, password, dan port API"}
+                
+        except Exception as e:
+            return {"success": False, "message": f"Error koneksi Mikrotik: {str(e)}"}
+    
+    elif device_type == "olt":
+        try:
+            # Test OLT SNMP connection
+            uptime = await snmp_get_olt(ip_address, "1.3.6.1.2.1.1.3.0", snmp_community)
+            
+            if uptime:
+                return {
+                    "success": True, 
+                    "message": "Koneksi OLT SNMP berhasil!",
+                    "device_info": {
+                        "uptime": f"{int(uptime) // 100} detik" if uptime.isdigit() else uptime,
+                        "protocol": "SNMP",
+                        "community": snmp_community
+                    }
+                }
+            else:
+                return {"success": False, "message": "Tidak dapat terhubung ke OLT. Periksa IP address dan SNMP community"}
+                
+        except Exception as e:
+            return {"success": False, "message": f"Error koneksi OLT: {str(e)}"}
+    
+    else:
+        return {"success": False, "message": "Tipe perangkat tidak dikenali"}
+
 # Network Tools
 @app.post("/api/tools/ping")
 async def ping_host(host: str = Form(...), current_user: str = Depends(get_current_user)):
