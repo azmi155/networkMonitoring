@@ -190,16 +190,43 @@ async def send_telegram_notification(message: str):
         return False
 
 async def connect_mikrotik(ip_address: str, username: str, password: str, port: int = 8728):
-    """Connect to Mikrotik device using RouterOS API"""
+    """Connect to Mikrotik device using RouterOS API - supports both IP addresses and domain names"""
     try:
-        # Run in thread to avoid blocking
+        # First, try to resolve the hostname/domain to IP if needed
+        try:
+            # Test DNS resolution first
+            resolved_ip = await asyncio.get_event_loop().run_in_executor(
+                None,
+                lambda: socket.gethostbyname(ip_address.split(':')[0])  # Remove port if present
+            )
+            logger.info(f"Resolved {ip_address} to {resolved_ip}")
+            host_to_connect = resolved_ip
+        except socket.gaierror as dns_error:
+            logger.warning(f"DNS resolution failed for {ip_address}, trying direct connection: {dns_error}")
+            # If DNS fails, try direct connection (might be IP already)
+            host_to_connect = ip_address.split(':')[0]  # Remove port if present
+        
+        # Run connection in thread to avoid blocking
         api = await asyncio.get_event_loop().run_in_executor(
             None, 
-            lambda: connect(username=username, password=password, host=ip_address, port=port, timeout=10)
+            lambda: connect(
+                username=username, 
+                password=password, 
+                host=host_to_connect, 
+                port=port, 
+                timeout=15  # Increased timeout for domain connections
+            )
         )
+        logger.info(f"Successfully connected to Mikrotik at {ip_address}:{port}")
         return api
+    except socket.timeout as e:
+        logger.error(f"Connection timeout to Mikrotik {ip_address}:{port} - {e}")
+        return None
+    except ConnectionRefusedError as e:
+        logger.error(f"Connection refused by Mikrotik {ip_address}:{port} - {e}")
+        return None
     except Exception as e:
-        logger.error(f"Failed to connect to Mikrotik {ip_address}: {e}")
+        logger.error(f"Failed to connect to Mikrotik {ip_address}:{port} - {type(e).__name__}: {e}")
         return None
 
 async def get_mikrotik_system_info(api):
