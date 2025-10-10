@@ -58,7 +58,55 @@ function VoucherManagement() {
   useEffect(() => {
     fetchVouchers();
     fetchPackages();
+    // Auto-create hotspot packages if none exist
+    createDefaultPackages();
   }, []);
+
+  const createDefaultPackages = async () => {
+    try {
+      const response = await axios.get('/api/billing/packages');
+      const hotspotPackages = response.data.filter(pkg => pkg.service_type === 'hotspot');
+      
+      if (hotspotPackages.length === 0) {
+        // Create default hotspot packages
+        const defaultPackages = [
+          {
+            name: 'Hotspot 1 Jam',
+            service_type: 'hotspot',
+            bandwidth_up: 2,
+            bandwidth_down: 10,
+            monthly_fee: 5000,
+            description: 'Paket hotspot 1 jam akses internet'
+          },
+          {
+            name: 'Hotspot 1 Hari', 
+            service_type: 'hotspot',
+            bandwidth_up: 5,
+            bandwidth_down: 20,
+            monthly_fee: 15000,
+            description: 'Paket hotspot akses harian'
+          },
+          {
+            name: 'Hotspot 1 Minggu',
+            service_type: 'hotspot', 
+            bandwidth_up: 10,
+            bandwidth_down: 50,
+            monthly_fee: 50000,
+            description: 'Paket hotspot akses mingguan'
+          }
+        ];
+
+        for (const pkg of defaultPackages) {
+          await axios.post('/api/billing/packages', pkg);
+        }
+        
+        // Refresh packages after creating defaults
+        fetchPackages();
+      }
+    } catch (error) {
+      console.log('Info: Default packages creation skipped or already exist');
+    }
+  };
 
   const fetchVouchers = async () => {
     try {
