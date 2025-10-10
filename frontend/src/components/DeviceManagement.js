@@ -25,6 +25,8 @@ function DeviceManagement() {
   const [deviceStatuses, setDeviceStatuses] = useState({});
   const [testingConnection, setTestingConnection] = useState(false);
   const [connectionTestResult, setConnectionTestResult] = useState(null);
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [lastRefresh, setLastRefresh] = useState(new Date());
   const [formData, setFormData] = useState({
     name: '',
     device_type: 'mikrotik',
