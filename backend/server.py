@@ -381,8 +381,16 @@ async def create_device(device: Device, current_user: str = Depends(get_current_
 
 @app.put("/api/devices/{device_id}")
 async def update_device(device_id: str, device: Device, current_user: str = Depends(get_current_user)):
-    device_dict = device.dict(exclude={"id"})
-    await db.devices.update_one({"_id": ObjectId(device_id)}, {"$set": device_dict})
+    try:
+        device_dict = device.dict(exclude={"id"})
+        result = await db.devices.update_one({"_id": ObjectId(device_id)}, {"$set": device_dict})
+    except Exception as e:
+        logger.error(f"Invalid device_id format for update: {device_id}, error: {e}")
+        raise HTTPException(status_code=400, detail="Invalid device ID format")
+    
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Device not found")
+    
     return {"message": "Device updated successfully"}
 
 @app.delete("/api/devices/{device_id}")
