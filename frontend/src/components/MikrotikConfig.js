@@ -20,6 +20,10 @@ function MikrotikConfig() {
     limit_uptime: '',
     comment: ''
   });
+  
+  // PPPoE State
+  const [pppoeSecrets, setPppoeSecrets] = useState([]);
+  const [pppoeActive, setPppoeActive] = useState([]);
 
   useEffect(() => {
     fetchDevices();
