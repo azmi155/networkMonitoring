@@ -226,6 +226,32 @@ function MikrotikConfig() {
               <span>Hotspot Profiles</span>
             </div>
           </button>
+          <button
+            onClick={() => setActiveTab('pppoe-secrets')}
+            className={`py-4 px-1 border-b-2 font-medium text-sm transition-colors ${
+              activeTab === 'pppoe-secrets'
+                ? 'border-blue-500 text-blue-600'
+                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+            }`}
+          >
+            <div className="flex items-center space-x-2">
+              <Network className="h-4 w-4" />
+              <span>PPPoE Secrets</span>
+            </div>
+          </button>
+          <button
+            onClick={() => setActiveTab('pppoe-active')}
+            className={`py-4 px-1 border-b-2 font-medium text-sm transition-colors ${
+              activeTab === 'pppoe-active'
+                ? 'border-blue-500 text-blue-600'
+                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+            }`}
+          >
+            <div className="flex items-center space-x-2">
+              <Activity className="h-4 w-4" />
+              <span>PPPoE Active</span>
+            </div>
+          </button>
         </nav>
       </div>
 
