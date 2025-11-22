@@ -10,6 +10,7 @@ import DeviceManagement from './components/DeviceManagement';
 import NetworkTopology from './components/NetworkTopology';
 import ClientManagement from './components/ClientManagement';
 import BillingManagement from './components/BillingManagement';
+import InvoiceManagement from './components/InvoiceManagement';
 import MaintenanceManagement from './components/MaintenanceManagement';
 import NetworkTools from './components/NetworkTools';
 import Settings from './components/Settings';
@@ -118,6 +119,7 @@ function App() {
                   <Route path="/topology" element={<NetworkTopology />} />
                   <Route path="/clients" element={<ClientManagement />} />
                   <Route path="/billing" element={<BillingManagement />} />
+                  <Route path="/invoices" element={<InvoiceManagement />} />
                   <Route path="/vouchers" element={<VoucherManagement />} />
                   <Route path="/maintenance" element={<MaintenanceManagement />} />
                   <Route path="/tools" element={<NetworkTools />} />

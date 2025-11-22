@@ -1,0 +1,95 @@
+{
+  "timestamp": "2025-11-22T14:54:08.869738",
+  "summary": {
+    "total": 14,
+    "passed": 0,
+    "failed": 0,
+    "warnings": 14,
+    "success_rate": 0.0
+  },
+  "button_tests": {
+    "dashboard_dashboard_overview": "WARN",
+    "dashboard_recent_devices": "WARN",
+    "dashboard_recent_clients": "WARN",
+    "device_list": "WARN",
+    "add_device": "WARN",
+    "test_connection": "WARN",
+    "client_list": "WARN"
+  },
+  "integration_tests": {},
+  "integration_map": {
+    "Dashboard": {
+      "endpoints": [
+        "/api/monitoring/overview",
+        "/api/devices",
+        "/api/clients"
+      ],
+      "integrations": [
+        "DeviceManagement",
+        "ClientManagement",
+        "BillingManagement"
+      ]
+    },
+    "DeviceManagement": {
+      "endpoints": [
+        "/api/devices",
+        "/api/devices/{id}/status",
+        "/api/devices/test-connection"
+      ],
+      "integrations": [
+        "NetworkTopology",
+        "MikrotikConfig",
+        "ClientManagement"
+      ]
+    },
+    "ClientManagement": {
+      "endpoints": [
+        "/api/clients",
+        "/api/clients/{id}/sync-pppoe",
+        "/api/clients/{id}/sync-bytes",
+        "/api/clients/{id}/bill",
+        "/api/clients/{id}/mark-paid"
+      ],
+      "integrations": [
+        "BillingManagement",
+        "DeviceManagement",
+        "MikrotikConfig"
+      ]
+    },
+    "BillingManagement": {
+      "endpoints": [
+        "/api/billing/packages"
+      ],
+      "integrations": [
+        "ClientManagement"
+      ]
+    },
+    "NetworkTopology": {
+      "endpoints": [
+        "/api/topology"
+      ],
+      "integrations": [
+        "DeviceManagement"
+      ]
+    },
+    "NetworkTools": {
+      "endpoints": [
+        "/api/tools/ping",
+        "/api/tools/traceroute"
+      ],
+      "integrations": []
+    },
+    "MikrotikConfig": {
+      "endpoints": [
+        "/api/mikrotik/{id}/hotspot/users",
+        "/api/mikrotik/{id}/hotspot/profiles",
+        "/api/mikrotik/{id}/pppoe/secrets",
+        "/api/mikrotik/{id}/pppoe/active"
+      ],
+      "integrations": [
+        "DeviceManagement",
+        "ClientManagement"
+      ]
+    }
+  }
+}

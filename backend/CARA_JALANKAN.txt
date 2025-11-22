@@ -1,0 +1,77 @@
+═══════════════════════════════════════════════════════════════
+  CARA MENJALANKAN BACKEND - NETWORK MONITORING SYSTEM
+═══════════════════════════════════════════════════════════════
+
+⚠️  PENTING: Jangan double-click file uvicorn!
+   File uvicorn adalah script Python yang harus dijalankan dari TERMINAL
+
+═══════════════════════════════════════════════════════════════
+  LANGKAH-LANGKAH:
+═══════════════════════════════════════════════════════════════
+
+1. BUKA TERMINAL (PowerShell atau CMD)
+   - Tekan Windows + R
+   - Ketik: powershell
+   - Tekan Enter
+
+2. MASUK KE FOLDER BACKEND
+   cd "C:\Users\IT\Documents\Uji Coba\networkMonitoring\backend"
+
+3. AKTIFKAN VIRTUAL ENVIRONMENT
+   
+   PowerShell:
+   .\venv\Scripts\Activate.ps1
+   
+   Atau CMD:
+   venv\Scripts\activate.bat
+
+4. JALANKAN SERVER
+   
+   Opsi A (Menggunakan server.py):
+   python server.py
+   
+   Opsi B (Menggunakan uvicorn langsung):
+   python -m uvicorn server:app --host 0.0.0.0 --port 8001 --reload
+
+═══════════════════════════════════════════════════════════════
+  CONTOH PERINTAH LENGKAP:
+═══════════════════════════════════════════════════════════════
+
+PowerShell:
+-----------
+cd "C:\Users\IT\Documents\Uji Coba\networkMonitoring\backend"
+.\venv\Scripts\Activate.ps1
+python server.py
+
+CMD:
+----
+cd "C:\Users\IT\Documents\Uji Coba\networkMonitoring\backend"
+venv\Scripts\activate.bat
+python server.py
+
+═══════════════════════════════════════════════════════════════
+  VERIFIKASI:
+═══════════════════════════════════════════════════════════════
+
+Setelah menjalankan, Anda akan melihat:
+✅ INFO:     Uvicorn running on http://0.0.0.0:8001
+
+Buka browser dan akses:
+- API Docs: http://localhost:8001/docs
+- Backend: http://localhost:8001
+
+═══════════════════════════════════════════════════════════════
+  TROUBLESHOOTING:
+═══════════════════════════════════════════════════════════════
+
+❌ Error: Execution Policy
+   Solution: Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
+
+❌ Error: MongoDB Connection Failed
+   Solution: Pastikan MongoDB service sudah berjalan
+
+❌ Error: Module not found
+   Solution: pip install -r requirements.txt
+
+═══════════════════════════════════════════════════════════════
+

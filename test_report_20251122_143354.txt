@@ -1,0 +1,14 @@
+Network Monitoring Web Application - Test Report
+============================================================
+Generated: 2025-11-22 14:33:54
+
+Total Tests: 25
+Passed: 22
+Failed: 0
+Warnings: 3
+Success Rate: 88.0%
+
+Warnings:
+  - Database Connection
+  - Admin Login
+  - Invalid Login

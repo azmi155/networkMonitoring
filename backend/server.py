@@ -90,9 +90,24 @@ class Client(BaseModel):
     status: str = "active"  # active, suspended, disabled
     ip_address: Optional[str] = None
     mac_address: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    address: Optional[str] = None
+    device_id: Optional[str] = None  # Mikrotik device ID for PPPoE sync
+    pppoe_profile: Optional[str] = None  # PPPoE profile name
+    pppoe_synced: Optional[bool] = False  # Sync status with Mikrotik
     created_at: Optional[datetime] = None
     last_payment: Optional[datetime] = None
     next_due: Optional[datetime] = None
+    # Payment tracking
+    paid_by: Optional[str] = None  # Username yang melakukan mark-paid
+    paid_at: Optional[datetime] = None  # Waktu mark-paid
+    billed_by: Optional[str] = None  # Username yang membuat tagihan
+    billed_at: Optional[datetime] = None  # Waktu membuat tagihan
+    # Byte usage tracking (kumulatif, tidak reset saat reboot)
+    total_bytes_in: Optional[int] = 0  # Total bytes received (kumulatif)
+    total_bytes_out: Optional[int] = 0  # Total bytes sent (kumulatif)
+    last_byte_sync: Optional[datetime] = None  # Last time bytes were synced from Mikrotik
 
 class BillingPackage(BaseModel):
     id: Optional[str] = None
@@ -1146,6 +1161,118 @@ async def get_mikrotik_hotspot_users(
         logger.error(f"Error getting hotspot users: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.post("/api/mikrotik/{device_id}/hotspot/profiles/sync")
+async def sync_hotspot_profiles_to_packages(
+    device_id: str,
+    current_user: str = Depends(get_current_user)
+):
+    """Sync hotspot profiles from Mikrotik to billing packages"""
+    try:
+        device = await db.devices.find_one({"_id": ObjectId(device_id), "device_type": "mikrotik"})
+        if not device:
+            raise HTTPException(status_code=404, detail="Device not found")
+        
+        api = await connect_mikrotik(
+            device["ip_address"],
+            device["username"],
+            device["password"],
+            device.get("api_port", 8728)
+        )
+        
+        if not api:
+            raise HTTPException(status_code=500, detail="Failed to connect to Mikrotik")
+        
+        # Get all hotspot profiles from Mikrotik
+        profiles = await asyncio.get_event_loop().run_in_executor(
+            None,
+            lambda: list(api.path('ip', 'hotspot', 'user', 'profile'))
+        )
+        
+        synced_count = 0
+        created_count = 0
+        updated_count = 0
+        
+        for profile in profiles:
+            profile_name = profile.get("name")
+            if not profile_name:
+                continue
+            
+            # Parse rate-limit (format: "2M/10M" or "512k/2M")
+            rate_limit = profile.get("rate-limit", "")
+            bandwidth_up = 2  # Default
+            bandwidth_down = 10  # Default
+            
+            if rate_limit:
+                try:
+                    parts = rate_limit.split("/")
+                    if len(parts) == 2:
+                        up_str = parts[0].strip().upper()
+                        down_str = parts[1].strip().upper()
+                        
+                        # Convert to Mbps
+                        if up_str.endswith("M"):
+                            bandwidth_up = int(float(up_str[:-1]))
+                        elif up_str.endswith("K"):
+                            bandwidth_up = int(float(up_str[:-1]) / 1000)
+                        
+                        if down_str.endswith("M"):
+                            bandwidth_down = int(float(down_str[:-1]))
+                        elif down_str.endswith("K"):
+                            bandwidth_down = int(float(down_str[:-1]) / 1000)
+                except:
+                    pass
+            
+            # Check if package already exists
+            existing_package = await db.billing_packages.find_one({
+                "name": profile_name,
+                "service_type": "hotspot"
+            })
+            
+            if existing_package:
+                # Update existing package
+                await db.billing_packages.update_one(
+                    {"_id": existing_package["_id"]},
+                    {"$set": {
+                        "bandwidth_up": bandwidth_up,
+                        "bandwidth_down": bandwidth_down,
+                        "description": f"Profile dari Mikrotik: {device['name']}"
+                    }}
+                )
+                updated_count += 1
+            else:
+                # Create new package
+                package_dict = {
+                    "id": str(uuid.uuid4()),
+                    "name": profile_name,
+                    "service_type": "hotspot",
+                    "bandwidth_up": bandwidth_up,
+                    "bandwidth_down": bandwidth_down,
+                    "monthly_fee": 0,  # Default, can be updated later
+                    "description": f"Profile dari Mikrotik: {device['name']}",
+                    "status": "active",
+                    "synced_from_mikrotik": True,
+                    "mikrotik_device_id": device_id
+                }
+                await db.billing_packages.insert_one(package_dict)
+                created_count += 1
+            
+            synced_count += 1
+        
+        api.close()
+        
+        return {
+            "success": True,
+            "message": f"Berhasil sync {synced_count} profile dari Mikrotik",
+            "total": synced_count,
+            "created": created_count,
+            "updated": updated_count,
+            "profiles": [p.get("name") for p in profiles if p.get("name")]
+        }
+        
+    except Exception as e:
+        logger.error(f"Error syncing hotspot profiles: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
 @app.get("/api/mikrotik/{device_id}/hotspot/profiles")
 async def get_mikrotik_hotspot_profiles(device_id: str, current_user: str = Depends(get_current_user)):
     """Get all hotspot profiles from Mikrotik device"""
@@ -1308,17 +1435,20 @@ async def get_mikrotik_pppoe_secrets(
         
         secret_list = []
         for secret in paginated_secrets:
-            secret_list.append({
-                "id": secret.get(".id"),
-                "name": secret.get("name"),
-                "password": secret.get("password", ""),
-                "service": secret.get("service", "any"),
-                "profile": secret.get("profile", "default"),
-                "local_address": secret.get("local-address", ""),
-                "remote_address": secret.get("remote-address", ""),
-                "comment": secret.get("comment", ""),
-                "disabled": secret.get("disabled", "false") == "true"
-            })
+            # Only include PPPoE secrets (service is 'pppoe' or 'any')
+            service = secret.get("service", "any")
+            if service in ["pppoe", "any"]:
+                secret_list.append({
+                    "id": secret.get(".id"),
+                    "name": secret.get("name"),
+                    "password": secret.get("password", ""),
+                    "service": service,
+                    "profile": secret.get("profile", "default"),
+                    "local_address": secret.get("local-address", ""),
+                    "remote_address": secret.get("remote-address", ""),
+                    "comment": secret.get("comment", ""),
+                    "disabled": secret.get("disabled", "false") == "true"
+                })
         
         try:
             api.close()
@@ -1337,6 +1467,51 @@ async def get_mikrotik_pppoe_secrets(
         raise HTTPException(status_code=504, detail="Request timeout")
     except Exception as e:
         logger.error(f"Error getting PPPoE secrets: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/mikrotik/{device_id}/pppoe/profiles")
+async def get_mikrotik_pppoe_profiles(device_id: str, current_user: str = Depends(get_current_user)):
+    """Get all PPPoE profiles from Mikrotik device"""
+    try:
+        device = await db.devices.find_one({"_id": ObjectId(device_id), "device_type": "mikrotik"})
+        if not device:
+            raise HTTPException(status_code=404, detail="Device not found")
+        
+        api = await connect_mikrotik(
+            device["ip_address"],
+            device["username"],
+            device["password"],
+            device.get("api_port", 8728)
+        )
+        
+        if not api:
+            raise HTTPException(status_code=500, detail="Failed to connect to Mikrotik")
+        
+        profiles = await asyncio.get_event_loop().run_in_executor(
+            None,
+            lambda: list(api.path('ppp', 'profile'))
+        )
+        
+        profile_list = []
+        for profile in profiles:
+            profile_list.append({
+                "id": profile.get(".id"),
+                "name": profile.get("name"),
+                "local_address": profile.get("local-address", ""),
+                "remote_address": profile.get("remote-address", ""),
+                "rate_limit": profile.get("rate-limit", ""),
+                "only_one": profile.get("only-one", "default"),
+                "change_tcp_mss": profile.get("change-tcp-mss", "yes")
+            })
+        
+        try:
+            api.close()
+        except:
+            pass
+        
+        return {"profiles": profile_list, "total": len(profile_list)}
+    except Exception as e:
+        logger.error(f"Error getting PPPoE profiles: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/mikrotik/{device_id}/pppoe/active")
@@ -1389,10 +1564,38 @@ async def get_mikrotik_pppoe_active(device_id: str, current_user: str = Depends(
 # Client Management and Billing
 @app.get("/api/clients")
 async def get_clients(current_user: str = Depends(get_current_user)):
+    """Get all clients - ensure id field is always present and bytes fields have defaults"""
     clients = []
     async for client in db.clients.find():
-        client["id"] = str(client["_id"])
-        del client["_id"]
+        # Use existing 'id' field if present, otherwise use _id
+        if "id" in client and client["id"]:
+            client_id = client["id"]
+        else:
+            client_id = str(client["_id"])
+            # Update client to have id field for consistency
+            await db.clients.update_one(
+                {"_id": client["_id"]},
+                {"$set": {"id": client_id}}
+            )
+        
+        client["id"] = client_id
+        if "_id" in client:
+            del client["_id"]
+        
+        # Ensure bytes fields always exist with default values
+        if "total_bytes_in" not in client or client["total_bytes_in"] is None:
+            client["total_bytes_in"] = 0
+        if "total_bytes_out" not in client or client["total_bytes_out"] is None:
+            client["total_bytes_out"] = 0
+        
+        # Convert to int to ensure proper type
+        try:
+            client["total_bytes_in"] = int(client["total_bytes_in"]) if client["total_bytes_in"] else 0
+            client["total_bytes_out"] = int(client["total_bytes_out"]) if client["total_bytes_out"] else 0
+        except (ValueError, TypeError):
+            client["total_bytes_in"] = 0
+            client["total_bytes_out"] = 0
+        
         clients.append(client)
     return clients
 
@@ -1445,6 +1648,120 @@ async def get_active_clients_realtime(current_user: str = Depends(get_current_us
         "timestamp": datetime.utcnow().isoformat()
     }
 
+async def sync_client_to_pppoe(client_dict: dict):
+    """Sync client to PPPoE secret in Mikrotik device"""
+    if client_dict.get("service_type") != "pppoe":
+        return {"success": False, "message": "Only PPPoE clients can be synced"}
+    
+    if not client_dict.get("device_id"):
+        return {"success": False, "message": "Device ID is required for PPPoE sync"}
+    
+    try:
+        # Get device
+        device = await db.devices.find_one({"_id": ObjectId(client_dict["device_id"]), "device_type": "mikrotik"})
+        if not device:
+            return {"success": False, "message": "Device not found"}
+        
+        # Get package to get profile name
+        package = await db.billing_packages.find_one({"name": client_dict["package_name"]})
+        profile_name = client_dict.get("pppoe_profile") or (package.get("name") if package else "default")
+        
+        # Connect to Mikrotik
+        api = await connect_mikrotik(
+            device["ip_address"],
+            device["username"],
+            device["password"],
+            device.get("api_port", 8728)
+        )
+        
+        if not api:
+            return {"success": False, "message": "Failed to connect to Mikrotik device"}
+        
+        # Check if secret already exists
+        # Get all secrets and filter by name (select() doesn't accept keyword arguments)
+        logger.info(f"Getting PPPoE secrets for user: {client_dict.get('username')}")
+        try:
+            all_secrets = await asyncio.get_event_loop().run_in_executor(
+                None,
+                lambda: list(api.path('ppp', 'secret'))
+            )
+            existing_secrets = [s for s in all_secrets if s.get('name') == client_dict["username"]]
+            logger.info(f"Found {len(existing_secrets)} existing secret(s) for user {client_dict.get('username')}")
+        except Exception as e:
+            logger.error(f"Error getting PPPoE secrets: {e}")
+            import traceback
+            logger.error(f"Traceback: {traceback.format_exc()}")
+            raise
+        
+        # Get password from client dict or use default
+        password = client_dict.get("password")
+        if not password:
+            # Try to get from existing secret if updating
+            if existing_secrets:
+                password = existing_secrets[0].get("password", "changeme123")
+            else:
+                password = "changeme123"  # Default password
+        
+        secret_data = {
+            "name": client_dict["username"],
+            "password": password,
+            "service": "pppoe",
+            "profile": profile_name,
+            "comment": f"Client: {client_dict['name']}",
+            "disabled": "true" if client_dict.get("status") != "active" else "false"
+        }
+        
+        if client_dict.get("remote_address"):
+            secret_data["remote-address"] = client_dict["remote_address"]
+        
+        if existing_secrets:
+            # Update existing secret
+            secret_id = existing_secrets[0].get(".id")
+            await asyncio.get_event_loop().run_in_executor(
+                None,
+                lambda: api.path('ppp', 'secret').update(**{".id": secret_id, **secret_data})
+            )
+            result_msg = "PPPoE secret updated"
+        else:
+            # Create new secret
+            await asyncio.get_event_loop().run_in_executor(
+                None,
+                lambda: api.path('ppp', 'secret').add(**secret_data)
+            )
+            result_msg = "PPPoE secret created"
+        
+        try:
+            api.close()
+        except:
+            pass
+        
+        # Update client sync status
+        try:
+            # Try to update by id field first
+            update_result = await db.clients.update_one(
+                {"id": client_dict.get("id")},
+                {"$set": {"pppoe_synced": True, "pppoe_profile": profile_name}}
+            )
+            # If not found by id, try by _id
+            if update_result.matched_count == 0 and client_dict.get("_id"):
+                try:
+                    await db.clients.update_one(
+                        {"_id": ObjectId(client_dict["_id"])},
+                        {"$set": {"pppoe_synced": True, "pppoe_profile": profile_name}}
+                    )
+                except:
+                    pass
+        except Exception as e:
+            logger.warning(f"Error updating client sync status: {e}")
+        
+        return {"success": True, "message": result_msg}
+        
+    except Exception as e:
+        logger.error(f"Error syncing client to PPPoE: {e}")
+        import traceback
+        logger.error(f"Traceback: {traceback.format_exc()}")
+        return {"success": False, "message": str(e)}
+
 @app.post("/api/clients")
 async def create_client(client: Client, current_user: str = Depends(get_current_user)):
     client_dict = client.dict(exclude={"id"})
@@ -1455,29 +1772,685 @@ async def create_client(client: Client, current_user: str = Depends(get_current_
     if not client_dict.get("next_due"):
         client_dict["next_due"] = datetime.utcnow() + timedelta(days=30)
     
+    # Set default sync status
+    if client_dict.get("service_type") == "pppoe":
+        client_dict["pppoe_synced"] = False
+    
     result = await db.clients.insert_one(client_dict)
-    client_dict["id"] = str(result.inserted_id)
+    client_dict["_id"] = result.inserted_id
+    
+    # Auto-sync to PPPoE if service_type is pppoe
+    if client_dict.get("service_type") == "pppoe" and client_dict.get("device_id"):
+        sync_result = await sync_client_to_pppoe(client_dict)
+        if sync_result.get("success"):
+            client_dict["pppoe_synced"] = True
+    
+    client_dict["id"] = str(client_dict["_id"])
+    del client_dict["_id"]
     
     return client_dict
 
+@app.put("/api/clients/{client_id}")
+async def update_client(client_id: str, client: Client, current_user: str = Depends(get_current_user)):
+    """Update client - handle both id field and _id field"""
+    try:
+        # Try to find by id field first
+        existing_client = await db.clients.find_one({"id": client_id})
+        
+        # If not found, try to find by _id (for backward compatibility)
+        if not existing_client:
+            try:
+                existing_client = await db.clients.find_one({"_id": ObjectId(client_id)})
+                if existing_client and not existing_client.get("id"):
+                    # Update old client to have id field
+                    await db.clients.update_one(
+                        {"_id": ObjectId(client_id)},
+                        {"$set": {"id": client_id}}
+                    )
+            except:
+                pass
+        
+        if not existing_client:
+            raise HTTPException(status_code=404, detail="Client not found")
+        
+        client_dict = client.dict(exclude={"id"})
+        client_dict["id"] = client_id
+        
+        # Update client (try both id and _id for compatibility)
+        update_result = await db.clients.update_one({"id": client_id}, {"$set": client_dict})
+        
+        # If update by id failed, try by _id
+        if update_result.matched_count == 0:
+            try:
+                await db.clients.update_one({"_id": ObjectId(client_id)}, {"$set": client_dict})
+            except:
+                pass
+        
+        # Auto-sync to PPPoE if service_type is pppoe and device_id exists
+        if client_dict.get("service_type") == "pppoe" and client_dict.get("device_id"):
+            sync_result = await sync_client_to_pppoe(client_dict)
+            if sync_result.get("success"):
+                client_dict["pppoe_synced"] = True
+        
+        return client_dict
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error updating client: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.delete("/api/clients/{client_id}")
+async def delete_client(client_id: str, current_user: str = Depends(get_current_user)):
+    """Delete client - handle both id field and _id field"""
+    try:
+        # Try to find by id field first
+        client = await db.clients.find_one({"id": client_id})
+        
+        # If not found, try to find by _id (for backward compatibility)
+        if not client:
+            try:
+                client = await db.clients.find_one({"_id": ObjectId(client_id)})
+            except:
+                pass
+        
+        if not client:
+            raise HTTPException(status_code=404, detail="Client not found")
+        
+        # If PPPoE client, remove from Mikrotik
+        if client.get("service_type") == "pppoe" and client.get("device_id") and client.get("pppoe_synced"):
+            try:
+                device = await db.devices.find_one({"_id": ObjectId(client["device_id"]), "device_type": "mikrotik"})
+                if device:
+                    api = await connect_mikrotik(
+                        device["ip_address"],
+                        device["username"],
+                        device["password"],
+                        device.get("api_port", 8728)
+                    )
+                    if api:
+                        # Get all secrets and filter by name (select() doesn't accept keyword arguments)
+                        all_secrets = await asyncio.get_event_loop().run_in_executor(
+                            None,
+                            lambda: list(api.path('ppp', 'secret'))
+                        )
+                        existing_secrets = [s for s in all_secrets if s.get('name') == client["username"]]
+                        if existing_secrets:
+                            secret_id = existing_secrets[0].get(".id")
+                            await asyncio.get_event_loop().run_in_executor(
+                                None,
+                                lambda: api.path('ppp', 'secret').remove(".id", secret_id)
+                            )
+                        api.close()
+            except Exception as e:
+                logger.error(f"Error removing PPPoE secret: {e}")
+                # Continue with deletion even if Mikrotik removal fails
+        
+        # Delete by id field
+        result = await db.clients.delete_one({"id": client_id})
+        
+        # If delete by id failed, try by _id
+        if result.deleted_count == 0:
+            try:
+                result = await db.clients.delete_one({"_id": ObjectId(client_id)})
+            except:
+                pass
+        
+        if result.deleted_count == 0:
+            raise HTTPException(status_code=404, detail="Client not found")
+        
+        return {"success": True, "message": "Client deleted successfully"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error deleting client: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/clients/{client_id}/sync-bytes")
+async def sync_client_bytes(client_id: str, current_user: str = Depends(get_current_user)):
+    """Sync byte usage from Mikrotik (queue or PPPoE) - kumulatif, tidak reset saat reboot"""
+    try:
+        logger.info(f"Syncing bytes for client_id: {client_id}")
+        
+        # Find client by id field first (most common case)
+        client = await db.clients.find_one({"id": client_id})
+        
+        # If not found by id, try by _id (for backward compatibility)
+        if not client:
+            try:
+                # Only try ObjectId if it's a valid 24-char hex string
+                if len(client_id) == 24:
+                    client = await db.clients.find_one({"_id": ObjectId(client_id)})
+                    if client and not client.get("id"):
+                        # Update old client to have id field
+                        await db.clients.update_one(
+                            {"_id": ObjectId(client_id)},
+                            {"$set": {"id": client_id}}
+                        )
+            except Exception as e:
+                logger.warning(f"Error trying ObjectId conversion: {e}")
+        
+        if not client:
+            logger.error(f"Client not found with ID: {client_id}")
+            raise HTTPException(status_code=404, detail=f"Client not found with ID: {client_id}")
+        
+        logger.info(f"Found client: {client.get('name')} (username: {client.get('username')})")
+        
+        if not client.get("device_id"):
+            raise HTTPException(status_code=400, detail="Client tidak memiliki device_id. Pastikan client sudah memiliki device_id yang terhubung ke Mikrotik")
+        
+        # Find device
+        try:
+            device = await db.devices.find_one({"_id": ObjectId(client["device_id"])})
+        except Exception as e:
+            logger.error(f"Error finding device: {e}")
+            raise HTTPException(status_code=400, detail="Invalid device_id format")
+        if not device:
+            raise HTTPException(status_code=404, detail="Device not found")
+        
+        api = await connect_mikrotik(
+            device["ip_address"],
+            device["username"],
+            device["password"],
+            device.get("api_port", 8728)
+        )
+        
+        if not api:
+            raise HTTPException(status_code=500, detail="Failed to connect to Mikrotik")
+        
+        username = client.get("username")
+        service_type = client.get("service_type", "hotspot")
+        current_bytes_in = client.get("total_bytes_in", 0) or 0
+        current_bytes_out = client.get("total_bytes_out", 0) or 0
+        
+        mikrotik_bytes_in = 0
+        mikrotik_bytes_out = 0
+        
+        # Get bytes from Mikrotik based on service type
+        if service_type == "pppoe":
+            # Get from PPPoE interface (ppp > user aktif > tab traffic)
+            # Interface name biasanya: pppoe-username atau pppoe-out1-username
+            try:
+                # Coba beberapa format nama interface PPPoE
+                possible_interface_names = [
+                    f"pppoe-{username}",
+                    f"pppoe-out1-{username}",
+                    f"pppoe-out-{username}",
+                    username  # Jika interface langsung pakai username
+                ]
+                
+                # Get all interfaces
+                # Note: Don't use select() as it may cause "input does not match any value of profile" error
+                # Instead, get all interfaces and filter in Python
+                try:
+                    interfaces = await asyncio.get_event_loop().run_in_executor(
+                        None,
+                        lambda: list(api.path('interface'))
+                    )
+                    
+                    # Cari interface PPPoE yang sesuai dengan username
+                    for iface in interfaces:
+                        iface_name = iface.get('name', '')
+                        iface_type = iface.get('type', '')
+                        
+                        # Cek jika interface name mengandung username atau sesuai dengan format PPPoE
+                        # Format interface bisa: pppoe-username, pppoe-out1-username, pppoe-diana, dll
+                        matches = (
+                            iface_name in possible_interface_names or 
+                            (iface_type == 'pppoe-out' and username in iface_name) or
+                            (iface_name.startswith('pppoe') and username in iface_name) or
+                            (iface_name == username and iface_type == 'pppoe-out')
+                        )
+                        
+                        if matches:
+                            # rx-byte = bytes received (in), tx-byte = bytes transmitted (out)
+                            # Dari tab Traffic: Rx Bytes = rx-byte, Tx Bytes = tx-byte
+                            mikrotik_bytes_in = int(iface.get('rx-byte', 0)) if iface.get('rx-byte') else 0
+                            mikrotik_bytes_out = int(iface.get('tx-byte', 0)) if iface.get('tx-byte') else 0
+                            logger.info(f"Found PPPoE interface '{iface_name}' (type: {iface_type}) for user '{username}': Rx={mikrotik_bytes_in} bytes, Tx={mikrotik_bytes_out} bytes")
+                            break
+                except Exception as interface_error:
+                    logger.warning(f"Error getting interfaces for PPPoE bytes: {interface_error}")
+                    # Will fallback to active session below
+                
+                # Jika tidak ditemukan dari interface, coba dari active session sebagai fallback
+                if mikrotik_bytes_in == 0 and mikrotik_bytes_out == 0:
+                    logger.info(f"Interface not found, trying active session for {username}")
+                    pppoe_active = await asyncio.get_event_loop().run_in_executor(
+                        None,
+                        lambda: list(api.path('ppp', 'active'))
+                    )
+                    for session in pppoe_active:
+                        if session.get("name") == username:
+                            mikrotik_bytes_in = int(session.get("bytes-in", 0)) if session.get("bytes-in") else 0
+                            mikrotik_bytes_out = int(session.get("bytes-out", 0)) if session.get("bytes-out") else 0
+                            logger.info(f"Found from active session: Rx={mikrotik_bytes_in}, Tx={mikrotik_bytes_out}")
+                            break
+            except Exception as e:
+                error_msg = str(e)
+                logger.warning(f"Error getting PPPoE bytes from interface: {error_msg}")
+                # If error contains "profile" message, it's likely the select() error - skip interface method
+                if "profile" in error_msg.lower():
+                    logger.info("Skipping interface method due to profile error, using active session only")
+                # Fallback ke active session jika error
+                try:
+                    pppoe_active = await asyncio.get_event_loop().run_in_executor(
+                        None,
+                        lambda: list(api.path('ppp', 'active'))
+                    )
+                    for session in pppoe_active:
+                        if session.get("name") == username:
+                            mikrotik_bytes_in = int(session.get("bytes-in", 0)) if session.get("bytes-in") else 0
+                            mikrotik_bytes_out = int(session.get("bytes-out", 0)) if session.get("bytes-out") else 0
+                            logger.info(f"Found from active session: Rx={mikrotik_bytes_in}, Tx={mikrotik_bytes_out}")
+                            break
+                except Exception as e2:
+                    logger.error(f"Error getting PPPoE bytes from active session: {e2}")
+        else:
+            # Get from hotspot active users
+            try:
+                hotspot_active = await asyncio.get_event_loop().run_in_executor(
+                    None,
+                    lambda: list(api.path('ip', 'hotspot', 'active'))
+                )
+                for user in hotspot_active:
+                    if user.get("user") == username:
+                        mikrotik_bytes_in = int(user.get("bytes-in", 0)) if user.get("bytes-in") else 0
+                        mikrotik_bytes_out = int(user.get("bytes-out", 0)) if user.get("bytes-out") else 0
+                        break
+            except Exception as e:
+                logger.warning(f"Error getting hotspot bytes: {e}")
+        
+        try:
+            api.close()
+        except:
+            pass
+        
+        # Logika kumulatif: jika byte di Mikrotik lebih kecil dari database, berarti Mikrotik di-reset
+        # Tambahkan byte lama dengan byte baru
+        # Jika mikrotik_bytes_in adalah 0, berarti user tidak aktif atau belum ada data, gunakan nilai yang sudah ada
+        if mikrotik_bytes_in == 0 and current_bytes_in > 0:
+            # User tidak aktif, pertahankan nilai yang sudah ada
+            total_bytes_in = current_bytes_in
+            logger.info(f"Client {username}: User tidak aktif, menggunakan nilai lama: {current_bytes_in}")
+        elif mikrotik_bytes_in < current_bytes_in:
+            # Mikrotik di-reset, tambahkan byte lama dengan byte baru
+            total_bytes_in = current_bytes_in + mikrotik_bytes_in
+            logger.info(f"Client {username}: Mikrotik reset detected. Old: {current_bytes_in}, New: {mikrotik_bytes_in}, Total: {total_bytes_in}")
+        else:
+            # Normal case: byte di Mikrotik lebih besar atau sama
+            total_bytes_in = mikrotik_bytes_in
+        
+        # Same logic for bytes_out
+        if mikrotik_bytes_out == 0 and current_bytes_out > 0:
+            # User tidak aktif, pertahankan nilai yang sudah ada
+            total_bytes_out = current_bytes_out
+            logger.info(f"Client {username}: User tidak aktif, menggunakan nilai lama: {current_bytes_out}")
+        elif mikrotik_bytes_out < current_bytes_out:
+            # Mikrotik di-reset, tambahkan byte lama dengan byte baru
+            total_bytes_out = current_bytes_out + mikrotik_bytes_out
+            logger.info(f"Client {username}: Mikrotik reset detected. Old: {current_bytes_out}, New: {mikrotik_bytes_out}, Total: {total_bytes_out}")
+        else:
+            # Normal case: byte di Mikrotik lebih besar atau sama
+            total_bytes_out = mikrotik_bytes_out
+        
+        # Update client dengan total bytes kumulatif
+        update_data = {
+            "total_bytes_in": total_bytes_in,
+            "total_bytes_out": total_bytes_out,
+            "last_byte_sync": datetime.now()
+        }
+        
+        # Use the same query logic to update
+        update_query = {"id": client_id}
+        if not await db.clients.find_one(update_query):
+            # Try _id if id not found
+            try:
+                if len(client_id) == 24:
+                    update_query = {"_id": ObjectId(client_id)}
+            except:
+                pass
+        
+        await db.clients.update_one(
+            update_query,
+            {"$set": update_data}
+        )
+        
+        return {
+            "success": True,
+            "message": "Byte usage berhasil disinkronkan",
+            "bytes_in": total_bytes_in,
+            "bytes_out": total_bytes_out,
+            "mikrotik_bytes_in": mikrotik_bytes_in,
+            "mikrotik_bytes_out": mikrotik_bytes_out
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error syncing client bytes: {e}")
+        raise HTTPException(status_code=500, detail=f"Gagal sync byte usage: {str(e)}")
+
+@app.post("/api/clients/{client_id}/bill")
+async def bill_client(client_id: str, current_user: str = Depends(get_current_user)):
+    """Generate tagihan bulanan untuk client - update next_due date"""
+    try:
+        logger.info(f"Generating bill for client_id: {client_id} (type: {type(client_id)})")
+        
+        # Find client by id field first
+        client = await db.clients.find_one({"id": client_id})
+        logger.info(f"Client found by id field: {client is not None}")
+        
+        # If not found by id, try by _id
+        if not client:
+            try:
+                # Try ObjectId if it's a valid 24-char hex string
+                if len(client_id) == 24:
+                    try:
+                        client = await db.clients.find_one({"_id": ObjectId(client_id)})
+                        logger.info(f"Client found by _id: {client is not None}")
+                        if client and not client.get("id"):
+                            await db.clients.update_one(
+                                {"_id": ObjectId(client_id)},
+                                {"$set": {"id": client_id}}
+                            )
+                    except Exception as obj_err:
+                        logger.warning(f"Error with ObjectId conversion: {obj_err}")
+                
+                # If still not found, try searching all clients to find matching id or _id
+                if not client:
+                    logger.info("Trying to find client by iterating all clients...")
+                    async for c in db.clients.find():
+                        if str(c.get("id")) == str(client_id) or str(c.get("_id")) == str(client_id):
+                            client = c
+                            logger.info(f"Found client by iteration: {client.get('name')}")
+                            break
+            except Exception as e:
+                logger.warning(f"Error trying ObjectId conversion: {e}")
+        
+        if not client:
+            logger.error(f"Client not found with ID: {client_id}")
+            raise HTTPException(status_code=404, detail=f"Client not found with ID: {client_id}")
+        
+        # Calculate next due date (30 days from now)
+        next_due = datetime.utcnow() + timedelta(days=30)
+        
+        # Use the same query logic to update - use the client we found
+        if client.get("id"):
+            update_query = {"id": client.get("id")}
+        elif client.get("_id"):
+            update_query = {"_id": client.get("_id")}
+        else:
+            # Fallback to original client_id
+            update_query = {"id": client_id}
+            try:
+                if len(client_id) == 24:
+                    update_query = {"_id": ObjectId(client_id)}
+            except:
+                pass
+        
+        logger.info(f"Updating client with query: {update_query}")
+        result = await db.clients.update_one(
+            update_query,
+            {
+                "$set": {
+                    "next_due": next_due,
+                    "billed_by": current_user,  # Track who created the bill
+                    "billed_at": datetime.utcnow()  # Track when bill was created
+                }
+            }
+        )
+        logger.info(f"Update result: matched={result.matched_count}, modified={result.modified_count}")
+        
+        logger.info(f"Bill generated for client {client.get('name')} (username: {client.get('username')}) by user {current_user}, next_due: {next_due}")
+        
+        return {
+            "success": True,
+            "message": f"Tagihan bulanan berhasil dibuat untuk {client.get('name')}",
+            "next_due": next_due.isoformat(),
+            "amount": client.get("monthly_fee", 0)
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error generating bill: {e}")
+        raise HTTPException(status_code=500, detail=f"Gagal membuat tagihan: {str(e)}")
+
+@app.post("/api/clients/{client_id}/mark-paid")
+async def mark_client_paid(client_id: str, current_user: str = Depends(get_current_user)):
+    """Mark client payment as paid - update last_payment and next_due"""
+    try:
+        logger.info(f"Marking client as paid: {client_id} (type: {type(client_id)})")
+        
+        # Find client by id field first
+        client = await db.clients.find_one({"id": client_id})
+        logger.info(f"Client found by id field: {client is not None}")
+        
+        # If not found by id, try by _id
+        if not client:
+            try:
+                # Try ObjectId if it's a valid 24-char hex string
+                if len(client_id) == 24:
+                    try:
+                        client = await db.clients.find_one({"_id": ObjectId(client_id)})
+                        logger.info(f"Client found by _id: {client is not None}")
+                        if client and not client.get("id"):
+                            await db.clients.update_one(
+                                {"_id": ObjectId(client_id)},
+                                {"$set": {"id": client_id}}
+                            )
+                    except Exception as obj_err:
+                        logger.warning(f"Error with ObjectId conversion: {obj_err}")
+                
+                # If still not found, try searching all clients to find matching id or _id
+                if not client:
+                    logger.info("Trying to find client by iterating all clients...")
+                    async for c in db.clients.find():
+                        if str(c.get("id")) == str(client_id) or str(c.get("_id")) == str(client_id):
+                            client = c
+                            logger.info(f"Found client by iteration: {client.get('name')}")
+                            break
+            except Exception as e:
+                logger.warning(f"Error trying ObjectId conversion: {e}")
+        
+        if not client:
+            logger.error(f"Client not found with ID: {client_id}")
+            raise HTTPException(status_code=404, detail=f"Client not found with ID: {client_id}")
+        
+        # Update payment info
+        now = datetime.utcnow()
+        last_payment = now
+        next_due = now + timedelta(days=30)  # Next billing cycle in 30 days
+        
+        # Use the same query logic to update - use the client we found
+        if client.get("id"):
+            update_query = {"id": client.get("id")}
+        elif client.get("_id"):
+            update_query = {"_id": client.get("_id")}
+        else:
+            # Fallback to original client_id
+            update_query = {"id": client_id}
+            try:
+                if len(client_id) == 24:
+                    update_query = {"_id": ObjectId(client_id)}
+            except:
+                pass
+        
+        logger.info(f"Updating client with query: {update_query}")
+        # Also ensure status is active when marked as paid
+        result = await db.clients.update_one(
+            update_query,
+            {
+                "$set": {
+                    "last_payment": last_payment,
+                    "next_due": next_due,
+                    "status": "active",  # Ensure status is active when paid
+                    "paid_by": current_user,  # Track who marked as paid
+                    "paid_at": now  # Track when payment was marked
+                }
+            }
+        )
+        logger.info(f"Update result: matched={result.matched_count}, modified={result.modified_count}")
+        
+        logger.info(f"Client {client.get('name')} (username: {client.get('username')}) marked as paid by user {current_user}. Last payment: {last_payment}, Next due: {next_due}")
+        
+        return {
+            "success": True,
+            "message": f"Pembayaran untuk {client.get('name')} berhasil ditandai sebagai lunas",
+            "last_payment": last_payment.isoformat(),
+            "next_due": next_due.isoformat()
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error marking client as paid: {e}")
+        raise HTTPException(status_code=500, detail=f"Gagal menandai pembayaran: {str(e)}")
+
+@app.post("/api/clients/{client_id}/sync-pppoe")
+async def sync_client_pppoe(client_id: str, current_user: str = Depends(get_current_user)):
+    """Manually sync client to PPPoE"""
+    try:
+        logger.info(f"Syncing PPPoE for client_id: {client_id}")
+        
+        # Find client by id field first (most common case)
+        client = await db.clients.find_one({"id": client_id})
+        
+        # If not found by id, try by _id (for backward compatibility)
+        if not client:
+            try:
+                # Only try ObjectId if it's a valid 24-char hex string
+                if len(client_id) == 24:
+                    client = await db.clients.find_one({"_id": ObjectId(client_id)})
+                    if client and not client.get("id"):
+                        # Update old client to have id field
+                        await db.clients.update_one(
+                            {"_id": ObjectId(client_id)},
+                            {"$set": {"id": client_id}}
+                        )
+            except Exception as e:
+                logger.warning(f"Error trying ObjectId conversion: {e}")
+        
+        if not client:
+            logger.error(f"Client not found with ID: {client_id}")
+            raise HTTPException(status_code=404, detail=f"Client not found with ID: {client_id}")
+        
+        logger.info(f"Found client: {client.get('name')} (username: {client.get('username')})")
+        
+        if client.get("service_type") != "pppoe":
+            raise HTTPException(status_code=400, detail="Only PPPoE clients can be synced")
+        
+        if not client.get("device_id"):
+            raise HTTPException(status_code=400, detail="Client tidak memiliki device_id")
+        
+        sync_result = await sync_client_to_pppoe(client)
+        
+        # Update sync status if successful
+        if sync_result.get("success"):
+            # Use the same query logic to update
+            update_query = {"id": client_id}
+            if not await db.clients.find_one(update_query):
+                # Try _id if id not found
+                try:
+                    if len(client_id) == 24:
+                        update_query = {"_id": ObjectId(client_id)}
+                except:
+                    pass
+            
+            await db.clients.update_one(
+                update_query,
+                {"$set": {"pppoe_synced": True}}
+            )
+        
+        return sync_result
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error syncing client to PPPoE: {e}")
+        raise HTTPException(status_code=500, detail=f"Gagal sync PPPoE: {str(e)}")
+
 @app.get("/api/billing/packages")
 async def get_billing_packages(current_user: str = Depends(get_current_user)):
+    """Get all billing packages"""
     packages = []
     async for package in db.billing_packages.find():
-        package["id"] = str(package["_id"])
-        del package["_id"]
+        # Use the 'id' field if exists, otherwise use _id
+        if "id" in package:
+            package_id = package["id"]
+        else:
+            package_id = str(package["_id"])
+            package["id"] = package_id
+        package["id"] = package_id
+        if "_id" in package:
+            del package["_id"]
         packages.append(package)
     return packages
 
 @app.post("/api/billing/packages")
 async def create_billing_package(package: BillingPackage, current_user: str = Depends(get_current_user)):
-    package_dict = package.dict(exclude={"id"})
-    package_dict["id"] = str(uuid.uuid4())
-    
-    result = await db.billing_packages.insert_one(package_dict)
-    package_dict["id"] = str(result.inserted_id)
-    
-    return package_dict
+    """Create billing package - hanya untuk penanda, tidak sync ke Mikrotik"""
+    try:
+        package_dict = package.dict(exclude={"id"})
+        package_id = str(uuid.uuid4())
+        package_dict["id"] = package_id
+        package_dict["created_at"] = datetime.now()
+        
+        # Validate required fields
+        if not package_dict.get("name"):
+            raise HTTPException(status_code=400, detail="Nama paket harus diisi")
+        if not package_dict.get("service_type"):
+            raise HTTPException(status_code=400, detail="Tipe service harus diisi")
+        if package_dict.get("monthly_fee") is None:
+            raise HTTPException(status_code=400, detail="Harga bulanan harus diisi")
+        
+        result = await db.billing_packages.insert_one(package_dict)
+        package_dict["_id"] = result.inserted_id
+        package_dict["id"] = package_id  # Keep the UUID, not _id
+        
+        logger.info(f"Billing package created: {package_dict['name']} (ID: {package_id})")
+        return package_dict
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error creating billing package: {e}")
+        raise HTTPException(status_code=500, detail=f"Gagal menyimpan paket: {str(e)}")
+
+@app.put("/api/billing/packages/{package_id}")
+async def update_billing_package(package_id: str, package: BillingPackage, current_user: str = Depends(get_current_user)):
+    """Update billing package - hanya untuk penanda, tidak sync ke Mikrotik"""
+    try:
+        # Find package by id field (not _id)
+        existing_package = await db.billing_packages.find_one({"id": package_id})
+        if not existing_package:
+            raise HTTPException(status_code=404, detail="Package not found")
+        
+        package_dict = package.dict(exclude={"id"})
+        package_dict["id"] = package_id  # Keep the same ID
+        
+        # Update package (hanya untuk penanda, tidak sync ke Mikrotik)
+        await db.billing_packages.update_one(
+            {"id": package_id},
+            {"$set": package_dict}
+        )
+        
+        package_dict["_id"] = existing_package.get("_id")
+        return package_dict
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error updating billing package: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.delete("/api/billing/packages/{package_id}")
+async def delete_billing_package(package_id: str, current_user: str = Depends(get_current_user)):
+    """Delete billing package"""
+    try:
+        result = await db.billing_packages.delete_one({"id": package_id})
+        if result.deleted_count == 0:
+            raise HTTPException(status_code=404, detail="Package not found")
+        return {"success": True, "message": "Package deleted successfully"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error deleting billing package: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 # Maintenance Management
 @app.get("/api/maintenance")
@@ -1725,6 +2698,7 @@ async def generate_vouchers(
     prefix: str = Form("USER"),
     sync_to_mikrotik: bool = Form(True),
     device_id: str = Form(None),
+    batch_comment: str = Form(""),
     current_user: str = Depends(get_current_user)
 ):
     """Generate multiple vouchers at once with profile sync to billing packages and Mikrotik"""
@@ -1780,24 +2754,42 @@ async def generate_vouchers(
                 await create_hotspot_profile_mikrotik(mikrotik_api, profile, rate_limit)
                 logger.info(f"Synced hotspot profile to Mikrotik: {profile}")
     
-    vouchers = []
+    # Generate batch ID once (sama untuk semua voucher dalam batch)
+    if batch_comment and batch_comment.strip():
+        batch_id = batch_comment.strip().replace(' ', '-').replace('/', '-').upper()[:50]
+    else:
+        batch_id = f"BATCH-{datetime.utcnow().strftime('%Y%m%d-%H%M%S')}"
+    
+    # Convert time_limit to Mikrotik format once
+    limit_uptime = None
+    if time_limit > 0:
+        if time_limit >= 604800:  # 1 week
+            limit_uptime = f"{time_limit // 604800}w"
+        elif time_limit >= 86400:  # 1 day
+            limit_uptime = f"{time_limit // 86400}d"
+        elif time_limit >= 3600:  # 1 hour
+            limit_uptime = f"{time_limit // 3600}h"
+        else:
+            limit_uptime = f"{time_limit // 60}m"
+    
+    # Prepare comment template
+    comment_template = None
+    if mikrotik_api:
+        if batch_comment and batch_comment.strip():
+            comment_template = f"[{batch_id}] {batch_comment} | Code: {{code}} | {datetime.utcnow().strftime('%Y-%m-%d %H:%M')}"
+        else:
+            comment_template = f"[{batch_id}] Generated: {datetime.utcnow().strftime('%Y-%m-%d %H:%M')} | Code: {{code}}"
+    
+    batch_comment_final = batch_comment.strip() if batch_comment and batch_comment.strip() else f"Batch generate {datetime.utcnow().strftime('%Y-%m-%d %H:%M')}"
+    created_at = datetime.utcnow()
+    expires_at = created_at + timedelta(days=validity_period)
+    
+    # Generate all vouchers data first (lebih cepat)
+    vouchers_data = []
     for i in range(quantity):
-        # Generate unique code and credentials
         voucher_code = f"{prefix}{random.randint(100000, 999999)}"
         username = f"{prefix.lower()}{random.randint(10000, 99999)}"
-        password = ''.join(random.choices('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', k=8))
-        
-        # Convert time_limit to Mikrotik format (e.g., 1h, 1d, 1w)
-        limit_uptime = None
-        if time_limit > 0:
-            if time_limit >= 604800:  # 1 week
-                limit_uptime = f"{time_limit // 604800}w"
-            elif time_limit >= 86400:  # 1 day
-                limit_uptime = f"{time_limit // 86400}d"
-            elif time_limit >= 3600:  # 1 hour
-                limit_uptime = f"{time_limit // 3600}h"
-            else:
-                limit_uptime = f"{time_limit // 60}m"
+        password = username  # Password sama dengan username
         
         voucher_dict = {
             "id": str(uuid.uuid4()),
@@ -1815,17 +2807,26 @@ async def generate_vouchers(
             "status": "active",
             "synced_to_mikrotik": False,
             "mikrotik_device_id": str(mikrotik_device["_id"]) if mikrotik_device else None,
-            "created_at": datetime.utcnow(),
-            "expires_at": datetime.utcnow() + timedelta(days=validity_period)
+            "batch_id": batch_id,
+            "batch_comment": batch_comment_final,
+            "created_at": created_at,
+            "expires_at": expires_at
         }
-        
-        # Create user in Mikrotik
+        vouchers_data.append(voucher_dict)
+    
+    # Bulk insert ke database (lebih cepat)
+    if vouchers_data:
+        await db.vouchers.insert_many(vouchers_data)
+    
+    # Sync ke Mikrotik dengan delay minimal hanya jika sync enabled
+    vouchers = []
+    for i, voucher_dict in enumerate(vouchers_data):
         if mikrotik_api:
-            comment = f"Generated: {datetime.utcnow().strftime('%Y-%m-%d')} | Code: {voucher_code}"
+            comment = comment_template.format(code=voucher_dict["code"])
             success = await create_hotspot_user_mikrotik(
                 mikrotik_api, 
-                username, 
-                password, 
+                voucher_dict["username"], 
+                voucher_dict["password"], 
                 profile,
                 limit_uptime,
                 comment
@@ -1833,10 +2834,18 @@ async def generate_vouchers(
             if success:
                 voucher_dict["synced_to_mikrotik"] = True
                 synced_count += 1
+                # Update di database
+                await db.vouchers.update_one(
+                    {"id": voucher_dict["id"]},
+                    {"$set": {"synced_to_mikrotik": True}}
+                )
         
-        await db.vouchers.insert_one(voucher_dict)
-        voucher_dict["id"] = voucher_dict["_id"] = str(voucher_dict.get("_id", ""))
+        voucher_dict["id"] = str(voucher_dict.get("_id", voucher_dict["id"]))
         vouchers.append(voucher_dict)
+        
+        # Delay minimal hanya untuk sync Mikrotik (0.01 detik = 10ms)
+        if mikrotik_api and i < len(vouchers_data) - 1:
+            await asyncio.sleep(0.01)
     
     # Close Mikrotik connection
     if mikrotik_api:

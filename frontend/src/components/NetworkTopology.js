@@ -5,10 +5,8 @@ import ReactFlow, {
   MiniMap, 
   useNodesState, 
   useEdgesState,
-  ConnectionMode,
-  Node,
-  Edge 
-} from 'react-flow-renderer';
+  ConnectionMode
+} from 'reactflow';
 import axios from 'axios';
 import { 
   Router, 
@@ -308,7 +306,7 @@ function NetworkTopology() {
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}
               nodeTypes={nodeTypes}
-              connectionMode={ConnectionMode.Loose}
+              connectionMode="loose"
               fitView
               fitViewOptions={{ padding: 0.2 }}
             >

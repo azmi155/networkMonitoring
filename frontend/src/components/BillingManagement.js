@@ -75,7 +75,9 @@ function BillingManagement() {
       resetForm();
       fetchPackages();
     } catch (error) {
-      toast.error('Gagal menyimpan paket');
+      const errorMessage = error.response?.data?.detail || error.response?.data?.message || 'Gagal menyimpan paket';
+      toast.error(errorMessage);
+      console.error('Error saving package:', error);
     }
   };
 

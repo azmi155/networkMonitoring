@@ -12,7 +12,8 @@ import {
   BarChart3,
   Wifi,
   Settings,
-  UserCog
+  UserCog,
+  FileText
 } from 'lucide-react';
 
 function Sidebar({ isOpen }) {
@@ -46,6 +47,12 @@ function Sidebar({ isOpen }) {
       icon: CreditCard,
       label: 'Billing System',
       color: 'text-emerald-600'
+    },
+    {
+      path: '/invoices',
+      icon: FileText,
+      label: 'Manajemen Tagihan',
+      color: 'text-purple-600'
     },
     {
       path: '/vouchers',

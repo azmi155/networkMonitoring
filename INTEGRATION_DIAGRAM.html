@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Network Monitoring - Integration Diagram</title>
+    <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+        
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 10px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+            padding: 30px;
+        }
+        
+        h1 {
+            color: #333;
+            margin-bottom: 10px;
+            text-align: center;
+        }
+        
+        .subtitle {
+            text-align: center;
+            color: #666;
+            margin-bottom: 30px;
+        }
+        
+        .diagram-section {
+            margin-bottom: 40px;
+            padding: 20px;
+            background: #f8f9fa;
+            border-radius: 8px;
+        }
+        
+        .diagram-section h2 {
+            color: #333;
+            margin-bottom: 15px;
+            font-size: 1.5em;
+            border-bottom: 2px solid #667eea;
+            padding-bottom: 10px;
+        }
+        
+        .mermaid {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            border: 1px solid #e0e0e0;
+        }
+        
+        .legend {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            margin-top: 20px;
+            border: 1px solid #e0e0e0;
+        }
+        
+        .legend h3 {
+            margin-bottom: 15px;
+            color: #333;
+        }
+        
+        .legend-item {
+            display: flex;
+            align-items: center;
+            margin: 10px 0;
+        }
+        
+        .legend-color {
+            width: 30px;
+            height: 20px;
+            border-radius: 4px;
+            margin-right: 10px;
+        }
+        
+        .info-box {
+            background: #e3f2fd;
+            border-left: 4px solid #2196f3;
+            padding: 15px;
+            margin: 20px 0;
+            border-radius: 4px;
+        }
+        
+        .info-box h4 {
+            color: #1976d2;
+            margin-bottom: 10px;
+        }
+        
+        .tabs {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+            border-bottom: 2px solid #e0e0e0;
+        }
+        
+        .tab {
+            padding: 10px 20px;
+            background: transparent;
+            border: none;
+            cursor: pointer;
+            font-size: 16px;
+            color: #666;
+            border-bottom: 2px solid transparent;
+            transition: all 0.3s;
+        }
+        
+        .tab.active {
+            color: #667eea;
+            border-bottom-color: #667eea;
+            font-weight: 600;
+        }
+        
+        .tab:hover {
+            color: #667eea;
+        }
+        
+        .tab-content {
+            display: none;
+        }
+        
+        .tab-content.active {
+            display: block;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>📊 Network Monitoring System - Integration Diagram</h1>
+        <p class="subtitle">Visualisasi Integrasi Data dan Alur Aplikasi</p>
+        
+        <div class="tabs">
+            <button class="tab active" onclick="showTab('architecture')">Architecture</button>
+            <button class="tab" onclick="showTab('dataflow')">Data Flow</button>
+            <button class="tab" onclick="showTab('api')">API Integration</button>
+            <button class="tab" onclick="showTab('components')">Components</button>
+        </div>
+        
+        <!-- Architecture Diagram -->
+        <div id="architecture" class="tab-content active">
+            <div class="diagram-section">
+                <h2>🏗️ System Architecture</h2>
+                <div class="mermaid">
+graph TB
+    subgraph "Frontend (React)"
+        A[Dashboard] --> B[Device Management]
+        A --> C[Client Management]
+        A --> D[Billing Management]
+        B --> E[Network Topology]
+        C --> D
+        C --> F[Mikrotik Config]
+        B --> F
+        G[Network Tools] --> H[Ping/Traceroute]
+    end
+    
+    subgraph "Backend (FastAPI)"
+        I[API Gateway] --> J[Auth Service]
+        I --> K[Device Service]
+        I --> L[Client Service]
+        I --> M[Billing Service]
+        I --> N[Monitoring Service]
+        I --> O[Network Tools Service]
+        I --> P[Mikrotik Service]
+    end
+    
+    subgraph "External Services"
+        Q[Mikrotik RouterOS API] --> P
+        R[OLT SNMP] --> K
+        S[Telegram Bot] --> N
+        T[WhatsApp] --> L
+    end
+    
+    subgraph "Database"
+        U[(MongoDB)]
+        J --> U
+        K --> U
+        L --> U
+        M --> U
+        N --> U
+    end
+    
+    A -.->|HTTP/REST| I
+    B -.->|HTTP/REST| I
+    C -.->|HTTP/REST| I
+    D -.->|HTTP/REST| I
+    E -.->|HTTP/REST| I
+    F -.->|HTTP/REST| I
+    G -.->|HTTP/REST| I
+    
+    style A fill:#667eea,stroke:#333,stroke-width:2px,color:#fff
+    style B fill:#10b981,stroke:#333,stroke-width:2px,color:#fff
+    style C fill:#f59e0b,stroke:#333,stroke-width:2px,color:#fff
+    style D fill:#ef4444,stroke:#333,stroke-width:2px,color:#fff
+    style I fill:#8b5cf6,stroke:#333,stroke-width:2px,color:#fff
+    style U fill:#06b6d4,stroke:#333,stroke-width:2px,color:#fff
+                </div>
+            </div>
+        </div>
+        
+        <!-- Data Flow Diagram -->
+        <div id="dataflow" class="tab-content">
+            <div class="diagram-section">
+                <h2>🔄 Data Flow Diagram</h2>
+                <div class="mermaid">
+sequenceDiagram
+    participant U as User
+    participant F as Frontend
+    participant B as Backend API
+    participant D as Database
+    participant M as Mikrotik
+    participant T as Telegram
+    
+    Note over U,T: Client Management Flow
+    U->>F: Click "Add Client"
+    F->>B: POST /api/clients
+    B->>D: Save Client Data
+    D-->>B: Client Created
+    B-->>F: Success Response
+    F-->>U: Show Success Toast
+    
+    Note over U,T: Device Status Check
+    U->>F: View Device Status
+    F->>B: GET /api/devices/{id}/status
+    B->>M: RouterOS API Call
+    M-->>B: Device Status
+    B->>D: Update Status
+    B-->>F: Status Data
+    F-->>U: Display Status
+    
+    Note over U,T: Billing Flow
+    U->>F: Generate Bill
+    F->>B: POST /api/clients/{id}/bill
+    B->>D: Create Invoice
+    B->>T: Send Notification
+    T-->>B: Notification Sent
+    B-->>F: Bill Created
+    F-->>U: Show Invoice
+    
+    Note over U,T: PPPoE Sync Flow
+    U->>F: Click "Sync PPPoE"
+    F->>B: POST /api/clients/{id}/sync-pppoe
+    B->>M: Get PPPoE Users
+    M-->>B: PPPoE Data
+    B->>D: Update Client
+    B-->>F: Sync Complete
+    F-->>U: Show Success
+                </div>
+            </div>
+        </div>
+        
+        <!-- API Integration Diagram -->
+        <div id="api" class="tab-content">
+            <div class="diagram-section">
+                <h2>🔌 API Integration Map</h2>
+                <div class="mermaid">
+graph LR
+    subgraph "Dashboard Component"
+        D1[/api/monitoring/overview]
+        D2[/api/devices]
+        D3[/api/clients]
+    end
+    
+    subgraph "Device Management"
+        DM1[/api/devices<br/>GET POST]
+        DM2[/api/devices/:id<br/>PUT DELETE]
+        DM3[/api/devices/:id/status<br/>GET]
+        DM4[/api/devices/test-connection<br/>POST]
+    end
+    
+    subgraph "Client Management"
+        CM1[/api/clients<br/>GET POST]
+        CM2[/api/clients/:id<br/>PUT DELETE]
+        CM3[/api/clients/:id/sync-pppoe<br/>POST]
+        CM4[/api/clients/:id/sync-bytes<br/>POST]
+        CM5[/api/clients/:id/bill<br/>POST]
+        CM6[/api/clients/:id/mark-paid<br/>POST]
+    end
+    
+    subgraph "Billing Management"
+        BM1[/api/billing/packages<br/>GET POST]
+        BM2[/api/billing/packages/:id<br/>PUT DELETE]
+    end
+    
+    subgraph "Network Topology"
+        NT1[/api/topology<br/>GET]
+    end
+    
+    subgraph "Network Tools"
+        NT2[/api/tools/ping<br/>POST]
+        NT3[/api/tools/traceroute<br/>POST]
+    end
+    
+    subgraph "Mikrotik Config"
+        MC1[/api/mikrotik/:id/hotspot/users<br/>GET POST]
+        MC2[/api/mikrotik/:id/hotspot/profiles<br/>GET]
+        MC3[/api/mikrotik/:id/pppoe/secrets<br/>GET]
+        MC4[/api/mikrotik/:id/pppoe/active<br/>GET]
+    end
+    
+    D1 --> DM1
+    D2 --> DM1
+    D3 --> CM1
+    DM1 --> MC1
+    CM3 --> MC3
+    CM4 --> MC1
+    
+    style DM1 fill:#10b981,stroke:#333,stroke-width:2px,color:#fff
+    style CM1 fill:#f59e0b,stroke:#333,stroke-width:2px,color:#fff
+    style BM1 fill:#ef4444,stroke:#333,stroke-width:2px,color:#fff
+    style MC1 fill:#8b5cf6,stroke:#333,stroke-width:2px,color:#fff
+                </div>
+            </div>
+        </div>
+        
+        <!-- Components Diagram -->
+        <div id="components" class="tab-content">
+            <div class="diagram-section">
+                <h2>🧩 Component Integration</h2>
+                <div class="mermaid">
+graph TD
+    subgraph "Frontend Components"
+        A[Dashboard]
+        B[DeviceManagement]
+        C[ClientManagement]
+        D[BillingManagement]
+        E[NetworkTopology]
+        F[NetworkTools]
+        G[MikrotikConfig]
+        H[InvoiceManagement]
+        I[VoucherManagement]
+        J[UserManagement]
+        K[Settings]
+        L[MaintenanceManagement]
+    end
+    
+    subgraph "Shared State & Services"
+        M[Axios Client]
+        N[Auth Context]
+        O[Toast Notifications]
+    end
+    
+    subgraph "Backend Services"
+        P[Device Service]
+        Q[Client Service]
+        R[Billing Service]
+        S[Monitoring Service]
+        T[Mikrotik Service]
+    end
+    
+    A --> M
+    B --> M
+    C --> M
+    D --> M
+    E --> M
+    F --> M
+    G --> M
+    
+    A --> N
+    B --> N
+    C --> N
+    
+    A --> O
+    B --> O
+    C --> O
+    
+    M --> P
+    M --> Q
+    M --> R
+    M --> S
+    M --> T
+    
+    B -.->|Uses| P
+    C -.->|Uses| Q
+    D -.->|Uses| R
+    A -.->|Uses| S
+    G -.->|Uses| T
+    E -.->|Uses| P
+    
+    C -.->|Integrates| D
+    C -.->|Integrates| G
+    B -.->|Integrates| E
+    B -.->|Integrates| G
+    
+    style A fill:#667eea,stroke:#333,stroke-width:2px,color:#fff
+    style B fill:#10b981,stroke:#333,stroke-width:2px,color:#fff
+    style C fill:#f59e0b,stroke:#333,stroke-width:2px,color:#fff
+    style D fill:#ef4444,stroke:#333,stroke-width:2px,color:#fff
+    style M fill:#8b5cf6,stroke:#333,stroke-width:2px,color:#fff
+                </div>
+            </div>
+        </div>
+        
+        <!-- Legend -->
+        <div class="legend">
+            <h3>📋 Legend</h3>
+            <div class="legend-item">
+                <div class="legend-color" style="background: #667eea;"></div>
+                <span>Dashboard Component</span>
+            </div>
+            <div class="legend-item">
+                <div class="legend-color" style="background: #10b981;"></div>
+                <span>Device Management</span>
+            </div>
+            <div class="legend-item">
+                <div class="legend-color" style="background: #f59e0b;"></div>
+                <span>Client Management</span>
+            </div>
+            <div class="legend-item">
+                <div class="legend-color" style="background: #ef4444;"></div>
+                <span>Billing Management</span>
+            </div>
+            <div class="legend-item">
+                <div class="legend-color" style="background: #8b5cf6;"></div>
+                <span>Backend Services / API</span>
+            </div>
+            <div class="legend-item">
+                <div class="legend-color" style="background: #06b6d4;"></div>
+                <span>Database</span>
+            </div>
+        </div>
+        
+        <!-- Info Boxes -->
+        <div class="info-box">
+            <h4>📝 Integration Notes</h4>
+            <ul>
+                <li><strong>Dashboard</strong> mengintegrasikan data dari Device, Client, dan Monitoring services</li>
+                <li><strong>Client Management</strong> terintegrasi dengan Billing untuk generate invoice</li>
+                <li><strong>Device Management</strong> terintegrasi dengan Mikrotik Config untuk konfigurasi</li>
+                <li><strong>Network Topology</strong> menggunakan data dari Device Management</li>
+                <li><strong>Mikrotik Config</strong> terintegrasi langsung dengan RouterOS API</li>
+                <li>Semua komponen menggunakan Axios untuk HTTP requests dengan interceptors untuk auth</li>
+            </ul>
+        </div>
+        
+        <div class="info-box">
+            <h4>🔄 Data Flow Patterns</h4>
+            <ul>
+                <li><strong>CRUD Operations:</strong> Frontend → Backend API → MongoDB → Response</li>
+                <li><strong>Real-time Status:</strong> Frontend → Backend → Mikrotik/OLT → Backend → Frontend</li>
+                <li><strong>Billing Flow:</strong> Client → Generate Bill → Create Invoice → Send Notification</li>
+                <li><strong>Sync Operations:</strong> Frontend → Backend → Mikrotik API → Update Database → Frontend</li>
+            </ul>
+        </div>
+    </div>
+    
+    <script>
+        mermaid.initialize({ 
+            startOnLoad: true,
+            theme: 'default',
+            themeVariables: {
+                primaryColor: '#667eea',
+                primaryTextColor: '#fff',
+                primaryBorderColor: '#333',
+                lineColor: '#666',
+                secondaryColor: '#f8f9fa',
+                tertiaryColor: '#e0e0e0'
+            }
+        });
+        
+        function showTab(tabName) {
+            // Hide all tabs
+            document.querySelectorAll('.tab-content').forEach(content => {
+                content.classList.remove('active');
+            });
+            
+            // Remove active class from all tab buttons
+            document.querySelectorAll('.tab').forEach(tab => {
+                tab.classList.remove('active');
+            });
+            
+            // Show selected tab
+            document.getElementById(tabName).classList.add('active');
+            
+            // Add active class to clicked tab button
+            event.target.classList.add('active');
+        }
+    </script>
+</body>
+</html>
+

@@ -18,7 +18,9 @@ import {
   Copy,
   Eye,
   EyeOff,
-  RotateCcw
+  RotateCcw,
+  RefreshCw,
+  Router
 } from 'lucide-react';
 import { format } from 'date-fns';
 
@@ -53,10 +55,14 @@ function VoucherManagement() {
     validity_period: 30,
     price: 0,
     prefix: 'USER',
-    sync_to_mikrotik: true
+    sync_to_mikrotik: true,
+    batch_comment: ''
   });
   
   const [devices, setDevices] = useState([]);
+  const [selectedDevice, setSelectedDevice] = useState('');
+  const [mikrotikProfiles, setMikrotikProfiles] = useState([]);
+  const [syncingProfiles, setSyncingProfiles] = useState(false);
 
   useEffect(() => {
     fetchVouchers();
@@ -65,14 +71,58 @@ function VoucherManagement() {
     // Auto-create hotspot packages if none exist
     createDefaultPackages();
   }, []);
+
+  useEffect(() => {
+    if (selectedDevice) {
+      fetchMikrotikProfiles(selectedDevice);
+    }
+  }, [selectedDevice]);
   
   const fetchDevices = async () => {
     try {
       const response = await axios.get('/api/devices');
       const mikrotikDevices = response.data.filter(d => d.device_type === 'mikrotik');
       setDevices(mikrotikDevices);
+      if (mikrotikDevices.length > 0 && !selectedDevice) {
+        setSelectedDevice(mikrotikDevices[0].id);
+      }
     } catch (error) {
       console.error('Error fetching devices:', error);
+    }
+  };
+
+  const fetchMikrotikProfiles = async (deviceId) => {
+    if (!deviceId) return;
+    try {
+      const response = await axios.get(`/api/mikrotik/${deviceId}/hotspot/profiles`);
+      setMikrotikProfiles(response.data.profiles || []);
+    } catch (error) {
+      console.error('Error fetching Mikrotik profiles:', error);
+      setMikrotikProfiles([]);
+    }
+  };
+
+  const syncProfilesFromMikrotik = async (deviceId) => {
+    if (!deviceId) {
+      toast.error('Pilih device Mikrotik terlebih dahulu');
+      return;
+    }
+    
+    setSyncingProfiles(true);
+    try {
+      const response = await axios.post(`/api/mikrotik/${deviceId}/hotspot/profiles/sync`);
+      if (response.data.success) {
+        toast.success(
+          `${response.data.message} (Created: ${response.data.created}, Updated: ${response.data.updated})`
+        );
+        fetchPackages(); // Refresh packages
+      } else {
+        toast.error('Gagal sync profile dari Mikrotik');
+      }
+    } catch (error) {
+      toast.error(error.response?.data?.detail || 'Gagal sync profile dari Mikrotik');
+    } finally {
+      setSyncingProfiles(false);
     }
   };
 
@@ -243,7 +293,9 @@ function VoucherManagement() {
       data_limit: 0,
       validity_period: 30,
       price: 0,
-      prefix: 'USER'
+      prefix: 'USER',
+      sync_to_mikrotik: true,
+      batch_comment: ''
     });
   };
 
@@ -304,9 +356,12 @@ function VoucherManagement() {
 
   // Filter vouchers
   const filteredVouchers = vouchers.filter(voucher => {
-    const matchesSearch = voucher.code.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         voucher.username.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         voucher.profile.toLowerCase().includes(searchTerm.toLowerCase());
+    const searchLower = searchTerm.toLowerCase();
+    const matchesSearch = voucher.code.toLowerCase().includes(searchLower) ||
+                         voucher.username.toLowerCase().includes(searchLower) ||
+                         voucher.profile.toLowerCase().includes(searchLower) ||
+                         (voucher.batch_comment && voucher.batch_comment.toLowerCase().includes(searchLower)) ||
+                         (voucher.batch_id && voucher.batch_id.toLowerCase().includes(searchLower));
     
     const matchesStatus = filterStatus === 'all' || voucher.status === filterStatus;
 
@@ -330,6 +385,23 @@ function VoucherManagement() {
           <p className="text-gray-600 mt-2">Kelola voucher hotspot untuk client</p>
         </div>
         <div className="flex space-x-3">
+          {devices.length > 0 && (
+            <button
+              onClick={() => {
+                if (selectedDevice) {
+                  syncProfilesFromMikrotik(selectedDevice);
+                } else if (devices.length > 0) {
+                  syncProfilesFromMikrotik(devices[0].id);
+                }
+              }}
+              disabled={syncingProfiles}
+              className="bg-purple-600 text-white px-4 py-2 rounded-lg hover:bg-purple-700 transition-colors flex items-center space-x-2 disabled:opacity-50"
+              title="Sync profile Hotspot dari Mikrotik"
+            >
+              <RefreshCw className={`h-5 w-5 ${syncingProfiles ? 'animate-spin' : ''}`} />
+              <span>Sync Profile</span>
+            </button>
+          )}
           <button
             onClick={() => {
               resetForm();
@@ -422,7 +494,7 @@ function VoucherManagement() {
               <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
               <input
                 type="text"
-                placeholder="Cari voucher (code, username, profile)..."
+                placeholder="Cari voucher (code, username, profile, batch comment)..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -477,6 +549,16 @@ function VoucherManagement() {
                       <div className="text-sm font-medium text-gray-900">{voucher.code}</div>
                       <div className="text-sm text-gray-500">{voucher.profile}</div>
                       <div className="text-sm text-gray-500">Rp {voucher.price?.toLocaleString('id-ID')}</div>
+                      {voucher.batch_comment && (
+                        <div className="text-xs text-blue-600 mt-1" title="Batch Comment">
+                          📝 {voucher.batch_comment}
+                        </div>
+                      )}
+                      {voucher.batch_id && (
+                        <div className="text-xs text-gray-400 mt-0.5">
+                          ID: {voucher.batch_id}
+                        </div>
+                      )}
                     </div>
                   </td>
                   
@@ -620,10 +702,15 @@ function VoucherManagement() {
                       <option value="">Pilih Profile</option>
                       {packages.filter(pkg => pkg.service_type === 'hotspot').map((pkg) => (
                         <option key={pkg.id} value={pkg.name}>
-                          {pkg.name}
+                          {pkg.name} {pkg.synced_from_mikrotik ? '(Mikrotik)' : ''}
                         </option>
                       ))}
                     </select>
+                    {packages.filter(pkg => pkg.service_type === 'hotspot').length === 0 && (
+                      <p className="text-xs text-red-500 mt-1">
+                        Belum ada profile. Gunakan tombol "Sync" di Generate Modal untuk mengambil profile dari Mikrotik.
+                      </p>
+                    )}
                   </div>
 
                   <div>
@@ -752,6 +839,47 @@ function VoucherManagement() {
               <h2 className="text-xl font-bold text-gray-900 mb-6">Generate Voucher</h2>
               
               <form onSubmit={handleGenerateSubmit} className="space-y-4">
+                {/* Device Selection and Sync */}
+                {devices.length > 0 && (
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Mikrotik Device (untuk sync profile)
+                    </label>
+                    <div className="flex space-x-2">
+                      <select
+                        value={selectedDevice}
+                        onChange={(e) => {
+                          setSelectedDevice(e.target.value);
+                          fetchMikrotikProfiles(e.target.value);
+                        }}
+                        className="flex-1 border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        <option value="">Pilih Device</option>
+                        {devices.map((device) => (
+                          <option key={device.id} value={device.id}>
+                            {device.name} - {device.ip_address}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => syncProfilesFromMikrotik(selectedDevice)}
+                        disabled={!selectedDevice || syncingProfiles}
+                        className="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center space-x-2"
+                        title="Sync profile dari Mikrotik ke web"
+                      >
+                        <RefreshCw className={`h-4 w-4 ${syncingProfiles ? 'animate-spin' : ''}`} />
+                        <span>Sync</span>
+                      </button>
+                    </div>
+                    {mikrotikProfiles.length > 0 && (
+                      <p className="text-xs text-gray-500 mt-1">
+                        {mikrotikProfiles.length} profile ditemukan di Mikrotik
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     Profile/Paket *
@@ -765,10 +893,15 @@ function VoucherManagement() {
                     <option value="">Pilih Profile</option>
                     {packages.filter(pkg => pkg.service_type === 'hotspot').map((pkg) => (
                       <option key={pkg.id} value={pkg.name}>
-                        {pkg.name}
+                        {pkg.name} {pkg.synced_from_mikrotik ? '(Mikrotik)' : ''}
                       </option>
                     ))}
                   </select>
+                  {packages.filter(pkg => pkg.service_type === 'hotspot').length === 0 && (
+                    <p className="text-xs text-red-500 mt-1">
+                      Belum ada profile. Klik "Sync" untuk mengambil profile dari Mikrotik.
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -798,6 +931,23 @@ function VoucherManagement() {
                     className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     placeholder="USER"
                   />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Comment/Batch ID *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={generateForm.batch_comment}
+                    onChange={(e) => setGenerateForm({...generateForm, batch_comment: e.target.value})}
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    placeholder="Contoh: Batch Januari 2025, Promo Lebaran, dll"
+                  />
+                  <p className="text-xs text-gray-500 mt-1">
+                    Comment ini akan digunakan sebagai identifier batch untuk memudahkan pencarian voucher di Mikrotik
+                  </p>
                 </div>
 
                 <div className="grid grid-cols-2 gap-4">
