@@ -50,11 +50,14 @@ function ClientManagement() {
     address: '',
     device_id: '',
     pppoe_profile: '',
+    queue_profile: '',
     password: ''
   });
 
   const [pppoeUsers, setPppoeUsers] = useState([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
+  const [queueProfiles, setQueueProfiles] = useState([]);
+  const [loadingQueueProfiles, setLoadingQueueProfiles] = useState(false);
 
   useEffect(() => {
     fetchClients();
@@ -120,6 +123,114 @@ function ClientManagement() {
     }
   };
 
+  const fetchQueueProfiles = async (deviceId) => {
+    if (!deviceId) {
+      setQueueProfiles([]);
+      return;
+    }
+    
+    setLoadingQueueProfiles(true);
+    try {
+      // Get all queues including parents and children
+      const response = await axios.get(`/api/mikrotik/${deviceId}/queue/simple`, {
+        params: { include_parents: true }
+      });
+      const profiles = [];
+      
+      console.log('Queue response:', response.data); // Debug log
+      console.log('Total children:', response.data?.total_children || 0);
+      console.log('Total parents:', response.data?.total_parents || 0);
+      
+      // SIMPLIFIED: Use all_queues if available (simplest approach)
+      if (response.data && response.data.all_queues && Array.isArray(response.data.all_queues)) {
+        console.log('Using all_queues:', response.data.all_queues.length); // Debug log
+        response.data.all_queues.forEach(queue => {
+          if (queue.name && !profiles.find(p => p.name === queue.name)) {
+            profiles.push({
+              name: queue.name,
+              type: queue.parent ? 'child' : 'parent',
+              parent: queue.parent || '',
+              id: queue.id
+            });
+          }
+        });
+      }
+      
+      // Fallback: Get all children queues
+      if (profiles.length === 0 && response.data && response.data.children && Array.isArray(response.data.children)) {
+        console.log('Fallback: Found children:', response.data.children.length); // Debug log
+        response.data.children.forEach(child => {
+          if (child.name && !profiles.find(p => p.name === child.name)) {
+            profiles.push({
+              name: child.name,
+              type: 'child',
+              parent: child.parent || '',
+              id: child.id
+            });
+          }
+        });
+      }
+      
+      // Fallback: Get all parent queues
+      if (profiles.length === 0 && response.data && response.data.parents && Array.isArray(response.data.parents)) {
+        console.log('Fallback: Found parents:', response.data.parents.length); // Debug log
+        response.data.parents.forEach(parent => {
+          if (parent.name && !profiles.find(p => p.name === parent.name)) {
+            profiles.push({
+              name: parent.name,
+              type: 'parent',
+              children_count: parent.children ? parent.children.length : 0,
+              id: parent.id
+            });
+          }
+        });
+      }
+      
+      // Fallback: check children_by_parent if children array is empty
+      if (profiles.length === 0 && response.data && response.data.children_by_parent) {
+        console.log('Using children_by_parent fallback'); // Debug log
+        Object.keys(response.data.children_by_parent).forEach(parentName => {
+          const children = response.data.children_by_parent[parentName];
+          if (Array.isArray(children) && children.length > 0) {
+            children.forEach(child => {
+              const queueName = child.name || child.target || `Queue-${child.id || 'unknown'}`;
+              if (!profiles.find(p => p.name === queueName)) {
+                profiles.push({
+                  name: queueName,
+                  type: 'child',
+                  parent: child.parent || parentName,
+                  id: child.id
+                });
+              }
+            });
+          }
+        });
+      }
+      
+      console.log('Queue profiles found:', profiles.length, profiles); // Debug log
+      setQueueProfiles(profiles);
+      
+      if (profiles.length === 0) {
+        console.warn('No queue profiles found. Full response:', JSON.stringify(response.data, null, 2));
+        // Don't show error if there are simply no queues configured
+        if (response.data && (response.data.total_children > 0 || response.data.total_parents > 0)) {
+          toast.error('Tidak ada queue profile ditemukan di Mikrotik (data ada tapi tidak bisa diparse)');
+        } else {
+          toast.warning('Tidak ada queue profile dikonfigurasi di Mikrotik');
+        }
+      } else {
+        console.log(`Successfully loaded ${profiles.length} queue profiles`);
+      }
+    } catch (error) {
+      console.error('Error fetching Queue profiles:', error);
+      console.error('Error details:', error.response?.data); // Debug log
+      setQueueProfiles([]);
+      toast.error('Gagal mengambil Queue profiles dari Mikrotik: ' + (error.response?.data?.detail || error.message));
+    } finally {
+      setLoadingQueueProfiles(false);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     
@@ -167,6 +278,7 @@ function ClientManagement() {
         address: client.address || '',
         device_id: client.device_id || '',
         pppoe_profile: client.pppoe_profile || '',
+        queue_profile: client.queue_profile || '',
         password: ''
       });
       setShowModal(true);
@@ -174,6 +286,11 @@ function ClientManagement() {
       // Load PPPoE users if device_id exists and service is PPPoE
       if (client.device_id && client.service_type === 'pppoe') {
         fetchPppoeUsers(client.device_id);
+      }
+      
+      // Load queue profiles if device_id exists
+      if (client.device_id) {
+        fetchQueueProfiles(client.device_id);
       }
     } catch (error) {
       console.error('Error editing client:', error);
@@ -424,8 +541,10 @@ function ClientManagement() {
       address: '',
       device_id: '',
       pppoe_profile: '',
+      queue_profile: '',
       password: ''
     });
+    setQueueProfiles([]);
   };
 
   const getStatusColor = (status) => {
@@ -1099,8 +1218,9 @@ function ClientManagement() {
                       <select
                         value={formData.device_id}
                         onChange={(e) => {
-                          setFormData({...formData, device_id: e.target.value, username: '', pppoe_profile: ''});
+                          setFormData({...formData, device_id: e.target.value, username: '', pppoe_profile: '', queue_profile: ''});
                           fetchPppoeUsers(e.target.value);
+                          fetchQueueProfiles(e.target.value);
                         }}
                         className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
                         required={formData.service_type === 'pppoe'}
@@ -1129,6 +1249,33 @@ function ClientManagement() {
                         Profile akan menggunakan nama package jika tidak diisi
                       </p>
                     </div>
+
+                    {formData.device_id && (
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                          Queue Profile (Simple Queue)
+                        </label>
+                        <select
+                          value={formData.queue_profile}
+                          onChange={(e) => setFormData({...formData, queue_profile: e.target.value})}
+                          className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          disabled={loadingQueueProfiles}
+                        >
+                          <option value="">Pilih Queue Profile (Opsional)</option>
+                          {queueProfiles.map((profile) => (
+                            <option key={profile.name} value={profile.name}>
+                              {profile.name} {profile.parent ? `(Parent: ${profile.parent})` : ''}
+                            </option>
+                          ))}
+                        </select>
+                        {loadingQueueProfiles && (
+                          <p className="text-xs text-gray-500 mt-1">Memuat queue profiles...</p>
+                        )}
+                        {!loadingQueueProfiles && queueProfiles.length === 0 && formData.device_id && (
+                          <p className="text-xs text-yellow-600 mt-1">Tidak ada queue profile ditemukan di Mikrotik</p>
+                        )}
+                      </div>
+                    )}
 
                     {!editingClient && (
                       <div>

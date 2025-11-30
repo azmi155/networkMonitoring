@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Depends, status, Form
+from fastapi import FastAPI, HTTPException, Depends, status, Form, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
@@ -96,6 +96,7 @@ class Client(BaseModel):
     device_id: Optional[str] = None  # Mikrotik device ID for PPPoE sync
     pppoe_profile: Optional[str] = None  # PPPoE profile name
     pppoe_synced: Optional[bool] = False  # Sync status with Mikrotik
+    queue_profile: Optional[str] = None  # Simple Queue profile name
     created_at: Optional[datetime] = None
     last_payment: Optional[datetime] = None
     next_due: Optional[datetime] = None
@@ -1561,6 +1562,285 @@ async def get_mikrotik_pppoe_active(device_id: str, current_user: str = Depends(
         logger.error(f"Error getting PPPoE active sessions: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+# Helper function to safely convert to int
+def safe_int(value, default=0):
+    """Safely convert value to int, handling various formats including '0/22566'"""
+    try:
+        if value is None:
+            return default
+        if isinstance(value, int):
+            return value
+        if isinstance(value, (float, complex)):
+            return int(value)
+        if isinstance(value, str):
+            # Handle empty string
+            value = value.strip()
+            if not value:
+                return default
+            # Handle format like "0/71370" or "0/22566" by taking the first part
+            if '/' in value:
+                # For format like "0/22566", take the first number only
+                parts = value.split('/')
+                if len(parts) >= 1:
+                    first_part = parts[0].strip()
+                    if first_part:
+                        try:
+                            return int(first_part)
+                        except (ValueError, TypeError):
+                            return default
+                return default
+            # Remove any non-numeric characters except minus sign
+            cleaned = ''.join(c for c in value if c.isdigit() or c == '-')
+            if cleaned:
+                return int(cleaned)
+            return default
+        # For any other type, try direct conversion
+        return int(value)
+    except (ValueError, TypeError, OverflowError, AttributeError) as e:
+        # Log error for debugging but return default
+        logger.debug(f"safe_int error for value '{value}': {e}")
+        return default
+
+# Simple Queue endpoints
+@app.get("/api/mikrotik/{device_id}/queue/simple")
+async def get_mikrotik_simple_queue(
+    device_id: str,
+    include_parents: bool = Query(default=True),
+    current_user: str = Depends(get_current_user)
+):
+    """Get Simple Queue items from Mikrotik device with bandwidth usage per child"""
+    logger.info(f"Endpoint called: Getting Simple Queue for device {device_id}, include_parents={include_parents}")
+    try:
+        device = await db.devices.find_one({"_id": ObjectId(device_id), "device_type": "mikrotik"})
+        if not device:
+            raise HTTPException(status_code=404, detail="Device not found")
+        
+        api = await connect_mikrotik(
+            device["ip_address"],
+            device["username"],
+            device["password"],
+            device.get("api_port", 8728)
+        )
+        
+        if not api:
+            raise HTTPException(status_code=500, detail="Failed to connect to Mikrotik")
+        
+        # Get all simple queue items - get all fields to avoid missing data
+        queues = await asyncio.get_event_loop().run_in_executor(
+            None,
+            lambda: list(api.path('queue', 'simple'))
+        )
+        
+        logger.info(f"Retrieved {len(queues)} queue items from Mikrotik")
+        
+        # Log first queue for debugging
+        if queues and len(queues) > 0:
+            first_queue = queues[0]
+            logger.info(f"First queue sample - Keys: {list(first_queue.keys())}, Name: {first_queue.get('name')}, Parent: {first_queue.get('parent')}")
+        
+        # Separate parent and child queues
+        parent_queues = []
+        child_queues = []
+        all_queues = []  # All queues for profile selection
+        parent_map = {}  # Map parent name to parent data
+        
+        for queue in queues:
+            try:
+                queue_name = queue.get("name", "")
+                queue_parent = queue.get("parent", "")
+                
+                # Log first few queues for debugging
+                if len(all_queues) < 3:
+                    logger.info(f"Queue sample: name={queue_name}, parent={queue_parent}, target={queue.get('target')}")
+                    # Log all keys to see what fields are available
+                    logger.info(f"Queue keys: {list(queue.keys())}")
+                
+                # Safely get all fields using safe_int for numeric values
+                queue_data = {
+                    "id": str(queue.get(".id", "")),
+                    "name": str(queue_name),
+                    "target": str(queue.get("target", "")),
+                    "parent": str(queue_parent),
+                    "priority": str(queue.get("priority", "8")),
+                    "queue": str(queue.get("queue", "")),
+                    "limit_at": str(queue.get("limit-at", "")),
+                    "max_limit": str(queue.get("max-limit", "")),
+                    "burst_limit": str(queue.get("burst-limit", "")),
+                    "burst_threshold": str(queue.get("burst-threshold", "")),
+                    "burst_time": str(queue.get("burst-time", "")),
+                    "bytes": safe_int(queue.get("bytes"), 0),
+                    "packets": safe_int(queue.get("packets"), 0),
+                    "dropped": safe_int(queue.get("dropped"), 0),
+                    "rate": str(queue.get("rate", "")),
+                    "packet_rate": str(queue.get("packet-rate", "")),
+                    "queued_bytes": safe_int(queue.get("queued-bytes"), 0),
+                    "queued_packets": safe_int(queue.get("queued-packets"), 0),
+                    "invalid": str(queue.get("invalid", "false")).lower() == "true",
+                    "dynamic": str(queue.get("dynamic", "false")).lower() == "true",
+                    "disabled": str(queue.get("disabled", "false")).lower() == "true",
+                    "comment": str(queue.get("comment", ""))
+                }
+                
+                # Add to all_queues for profile selection (only if has name)
+                if queue_name:
+                    all_queues.append(queue_data)
+                
+            except Exception as e:
+                logger.error(f"Error processing queue item: {e}")
+                logger.error(f"Queue data type: {type(queue)}, Queue keys: {list(queue.keys()) if hasattr(queue, 'keys') else 'N/A'}")
+                import traceback
+                logger.error(f"Traceback: {traceback.format_exc()}")
+                # Skip this queue and continue with next one
+                continue
+            
+            # Check if it's a parent (no parent field or empty parent)
+            if not queue_parent or queue_parent == "":
+                parent_queues.append(queue_data)
+                if queue_name:
+                    parent_map[queue_name] = queue_data
+            else:
+                child_queues.append(queue_data)
+        
+        logger.info(f"Found {len(parent_queues)} parent queues and {len(child_queues)} child queues")
+        
+        # Group children by parent
+        children_by_parent = {}
+        for child in child_queues:
+            parent_name = child.get("parent", "")
+            if parent_name not in children_by_parent:
+                children_by_parent[parent_name] = []
+            children_by_parent[parent_name].append(child)
+        
+        # Attach children to parents if include_parents is True
+        if include_parents:
+            for parent in parent_queues:
+                try:
+                    parent_name = parent.get("name", "")
+                    parent["children"] = children_by_parent.get(parent_name, [])
+                    # Calculate total bandwidth usage for parent (sum of all children)
+                    total_bytes = safe_int(parent.get("bytes"), 0)
+                    total_packets = safe_int(parent.get("packets"), 0)
+                    for child in parent["children"]:
+                        total_bytes += safe_int(child.get("bytes"), 0)
+                        total_packets += safe_int(child.get("packets"), 0)
+                    parent["total_bytes"] = total_bytes
+                    parent["total_packets"] = total_packets
+                except Exception as e:
+                    logger.error(f"Error calculating totals for parent {parent.get('name')}: {e}")
+                    parent["total_bytes"] = safe_int(parent.get("bytes"), 0)
+                    parent["total_packets"] = safe_int(parent.get("packets"), 0)
+        
+        try:
+            api.close()
+        except:
+            pass
+        
+        return {
+            "parents": parent_queues if include_parents else [],
+            "children": child_queues,
+            "all_queues": all_queues,  # All queues for profile selection
+            "children_by_parent": children_by_parent,
+            "total_parents": len(parent_queues),
+            "total_children": len(child_queues),
+            "total_queues": len(queues),
+            "total_all_queues": len(all_queues)  # Total queues with names
+        }
+    except asyncio.TimeoutError:
+        logger.error(f"Timeout getting Simple Queue from {device_id}")
+        raise HTTPException(status_code=504, detail="Request timeout")
+    except Exception as e:
+        logger.error(f"Error getting Simple Queue: {e}")
+        import traceback
+        logger.error(f"Traceback: {traceback.format_exc()}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/mikrotik/{device_id}/queue/simple/children")
+async def get_mikrotik_simple_queue_children(
+    device_id: str,
+    parent_name: str = None,
+    current_user: str = Depends(get_current_user)
+):
+    """Get Simple Queue children only with bandwidth usage"""
+    try:
+        device = await db.devices.find_one({"_id": ObjectId(device_id), "device_type": "mikrotik"})
+        if not device:
+            raise HTTPException(status_code=404, detail="Device not found")
+        
+        api = await connect_mikrotik(
+            device["ip_address"],
+            device["username"],
+            device["password"],
+            device.get("api_port", 8728)
+        )
+        
+        if not api:
+            raise HTTPException(status_code=500, detail="Failed to connect to Mikrotik")
+        
+        # Get all simple queue items
+        queues = await asyncio.get_event_loop().run_in_executor(
+            None,
+            lambda: list(api.path('queue', 'simple'))
+        )
+        
+        # Filter only child queues
+        child_queues = []
+        for queue in queues:
+            try:
+                # Only include if it has a parent
+                if queue.get("parent") and queue.get("parent") != "":
+                    # Filter by parent_name if provided
+                    if parent_name and queue.get("parent") != parent_name:
+                        continue
+                    
+                    child_data = {
+                        "id": queue.get(".id"),
+                        "name": queue.get("name", ""),
+                        "target": queue.get("target", ""),
+                        "parent": queue.get("parent", ""),
+                        "priority": queue.get("priority", "8"),
+                        "queue": queue.get("queue", ""),
+                        "limit_at": queue.get("limit-at", ""),
+                        "max_limit": queue.get("max-limit", ""),
+                        "burst_limit": queue.get("burst-limit", ""),
+                        "burst_threshold": queue.get("burst-threshold", ""),
+                        "burst_time": queue.get("burst-time", ""),
+                        "bytes": safe_int(queue.get("bytes"), 0),
+                        "packets": safe_int(queue.get("packets"), 0),
+                        "dropped": safe_int(queue.get("dropped"), 0),
+                        "rate": queue.get("rate", ""),
+                        "packet_rate": queue.get("packet-rate", ""),
+                        "queued_bytes": safe_int(queue.get("queued-bytes"), 0),
+                        "queued_packets": safe_int(queue.get("queued-packets"), 0),
+                        "invalid": queue.get("invalid", "false") == "true",
+                        "dynamic": queue.get("dynamic", "false") == "true",
+                        "disabled": queue.get("disabled", "false") == "true",
+                        "comment": queue.get("comment", "")
+                    }
+                    child_queues.append(child_data)
+            except Exception as e:
+                logger.error(f"Error processing child queue item: {e}, queue data: {queue}")
+                # Skip this queue and continue with next one
+                continue
+        
+        try:
+            api.close()
+        except:
+            pass
+        
+        return {
+            "children": child_queues,
+            "total": len(child_queues),
+            "parent_filter": parent_name
+        }
+    except asyncio.TimeoutError:
+        logger.error(f"Timeout getting Simple Queue children from {device_id}")
+        raise HTTPException(status_code=504, detail="Request timeout")
+    except Exception as e:
+        logger.error(f"Error getting Simple Queue children: {e}")
+        import traceback
+        logger.error(f"Traceback: {traceback.format_exc()}")
+        raise HTTPException(status_code=500, detail=str(e))
+
 # Client Management and Billing
 @app.get("/api/clients")
 async def get_clients(current_user: str = Depends(get_current_user)):
@@ -1677,6 +1957,30 @@ async def sync_client_to_pppoe(client_dict: dict):
         if not api:
             return {"success": False, "message": "Failed to connect to Mikrotik device"}
         
+        # Get available PPPoE profiles from Mikrotik to validate
+        try:
+            profiles = await asyncio.get_event_loop().run_in_executor(
+                None,
+                lambda: list(api.path('ppp', 'profile'))
+            )
+            available_profiles = [p.get("name") for p in profiles if p.get("name")]
+            logger.info(f"Available PPPoE profiles: {available_profiles}")
+            
+            # Validate profile exists, if not use default or first available
+            if profile_name not in available_profiles:
+                logger.warning(f"Profile '{profile_name}' not found in Mikrotik. Available profiles: {available_profiles}")
+                if "default" in available_profiles:
+                    profile_name = "default"
+                    logger.info(f"Using 'default' profile instead")
+                elif available_profiles:
+                    profile_name = available_profiles[0]
+                    logger.info(f"Using first available profile '{profile_name}' instead")
+                else:
+                    return {"success": False, "message": "No PPPoE profiles found in Mikrotik device"}
+        except Exception as e:
+            logger.warning(f"Error getting PPPoE profiles, proceeding with profile '{profile_name}': {e}")
+            # Continue anyway, Mikrotik will return error if profile doesn't exist
+        
         # Check if secret already exists
         # Get all secrets and filter by name (select() doesn't accept keyword arguments)
         logger.info(f"Getting PPPoE secrets for user: {client_dict.get('username')}")
@@ -1717,18 +2021,36 @@ async def sync_client_to_pppoe(client_dict: dict):
         if existing_secrets:
             # Update existing secret
             secret_id = existing_secrets[0].get(".id")
-            await asyncio.get_event_loop().run_in_executor(
-                None,
-                lambda: api.path('ppp', 'secret').update(**{".id": secret_id, **secret_data})
-            )
-            result_msg = "PPPoE secret updated"
+            try:
+                await asyncio.get_event_loop().run_in_executor(
+                    None,
+                    lambda: api.path('ppp', 'secret').update(**{".id": secret_id, **secret_data})
+                )
+                result_msg = f"PPPoE secret updated with profile '{profile_name}'"
+            except Exception as update_error:
+                error_msg = str(update_error)
+                if "profile" in error_msg.lower():
+                    return {
+                        "success": False, 
+                        "message": f"Profile '{profile_name}' tidak ditemukan di Mikrotik. Silakan pilih profile yang valid atau buat profile terlebih dahulu."
+                    }
+                raise
         else:
             # Create new secret
-            await asyncio.get_event_loop().run_in_executor(
-                None,
-                lambda: api.path('ppp', 'secret').add(**secret_data)
-            )
-            result_msg = "PPPoE secret created"
+            try:
+                await asyncio.get_event_loop().run_in_executor(
+                    None,
+                    lambda: api.path('ppp', 'secret').add(**secret_data)
+                )
+                result_msg = f"PPPoE secret created with profile '{profile_name}'"
+            except Exception as add_error:
+                error_msg = str(add_error)
+                if "profile" in error_msg.lower():
+                    return {
+                        "success": False, 
+                        "message": f"Profile '{profile_name}' tidak ditemukan di Mikrotik. Silakan pilih profile yang valid atau buat profile terlebih dahulu."
+                    }
+                raise
         
         try:
             api.close()
